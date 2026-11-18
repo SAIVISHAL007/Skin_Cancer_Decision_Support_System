@@ -1,0 +1,118 @@
+# ==============================================================================
+# Data Configuration — Skin Cancer CDSS
+# ==============================================================================
+
+# --- HAM10000 (Primary Classification Dataset) ---
+ham10000:
+  root_dir: "datasets/ham10000"
+  metadata_csv: "HAM10000_metadata.csv"
+  image_dirs:
+    - "HAM10000_images_part_1"
+    - "HAM10000_images_part_2"
+  num_classes: 7
+  classes:
+    - "akiec"    # Actinic keratoses / Bowen's disease
+    - "bcc"      # Basal cell carcinoma
+    - "bkl"      # Benign keratosis-like lesions
+    - "df"       # Dermatofibroma
+    - "mel"      # Melanoma
+    - "nv"       # Melanocytic nevi
+    - "vasc"     # Vascular lesions
+  group_column: "lesion_id"
+  label_column: "dx"
+  image_id_column: "image_id"
+  metadata_columns:
+    age: "age"
+    sex: "sex"
+    localization: "localization"
+
+# --- ISIC 2017 (Segmentation Dataset) ---
+isic2017:
+  root_dir: "datasets/isic2017"
+  train:
+    images: "ISIC-2017_Training_Data"
+    masks: "ISIC-2017_Training_Part1_GroundTruth"
+    num_samples: 2000
+  validation:
+    images: "ISIC-2017_Validation_Data"
+    masks: "ISIC-2017_Validation_Part1_GroundTruth"
+    num_samples: 150
+  test:
+    images: "ISIC-2017_Test_v2_Data"
+    masks: "ISIC-2017_Test_v2_Part1_GroundTruth"
+    num_samples: 600
+
+# --- ISIC 2018 (Segmentation Dataset) ---
+isic2018:
+  root_dir: "datasets/isic2018"
+  train:
+    images: "ISIC2018_Task1-2_Training_Input"
+    masks: "ISIC2018_Task1_Training_GroundTruth"
+    num_samples: 2594
+  validation:
+    images: "ISIC2018_Task1-2_Validation_Input"
+    masks: "ISIC2018_Task1_Validation_GroundTruth"
+    num_samples: 100
+  test:
+    images: "ISIC2018_Task1-2_Test_Input"
+    masks: "ISIC2018_Task1_Test_GroundTruth"
+    num_samples: 1000
+
+# --- PH2 (External Segmentation Evaluation) ---
+ph2:
+  root_dir: "datasets/ph2"
+  images: "PH2_Dataset_images"
+  num_samples: 200
+
+# --- Preprocessing ---
+preprocessing:
+  segmentation:
+    image_size: [256, 256]
+    normalize_mean: [0.485, 0.456, 0.406]  # ImageNet defaults
+    normalize_std: [0.229, 0.224, 0.225]
+  classification:
+    image_size: [224, 224]
+    normalize_mean: null  # Will be computed from training set
+    normalize_std: null
+
+# --- Data Splitting ---
+splitting:
+  n_folds: 5
+  random_seed: 42
+  stratify_column: "dx"
+  group_column: "lesion_id"
+  persist_splits: true
+  splits_file: "experiments/configs/fold_assignments.json"
+
+# --- Augmentation (Training Only) ---
+augmentation:
+  training:
+    horizontal_flip:
+      enabled: true
+      p: 0.5
+    vertical_flip:
+      enabled: true
+      p: 0.5
+    rotation:
+      enabled: true
+      limit: 30
+      p: 0.5
+    shift_scale_rotate:
+      enabled: true
+      shift_limit: 0.1
+      scale_limit: 0.1
+      rotate_limit: 15
+      p: 0.3
+    color_jitter:
+      enabled: true
+      brightness: 0.2
+      contrast: 0.2
+      saturation: 0.2
+      hue: 0.1
+      p: 0.3
+  validation:
+    # Deterministic preprocessing only
+    augment: false
+  test:
+    # Deterministic preprocessing only
+    augment: false

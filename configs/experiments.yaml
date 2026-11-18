@@ -1,0 +1,139 @@
+# ==============================================================================
+# Experiment Matrix — Skin Cancer CDSS
+# ==============================================================================
+# Maps to Research Questions RQ1-RQ7
+
+experiment_groups:
+  # --- Group 1-2: Segmentation ---
+  segmentation_reproduction:
+    description: "Reproduce base-paper segmentation on ISIC-2017/2018/PH2"
+    research_questions: []
+    datasets: ["isic2017", "isic2018", "ph2"]
+    model: "lednet_swin_umamba"
+
+  # --- Group 3: Raw-image baselines ---
+  baseline_a:
+    description: "Raw image → ResNet-50 → Softmax"
+    research_questions: ["RQ1"]
+    input: "raw"
+    backbone: "resnet50"
+    fusion: "none"
+    metadata: false
+    loss: "weighted_cross_entropy"
+
+  baseline_b:
+    description: "Raw image → DenseNet-169 → Softmax"
+    research_questions: ["RQ1"]
+    input: "raw"
+    backbone: "densenet169"
+    fusion: "none"
+    metadata: false
+    loss: "weighted_cross_entropy"
+
+  baseline_c:
+    description: "Raw image → Swin → Softmax"
+    research_questions: ["RQ1", "RQ3"]
+    input: "raw"
+    backbone: "swin"
+    fusion: "none"
+    metadata: false
+    loss: "weighted_cross_entropy"
+
+  # --- Group 4: Predicted-mask ROI ---
+  baseline_d:
+    description: "Predicted masked ROI → ConvNeXt → Softmax"
+    research_questions: ["RQ1", "RQ2", "RQ3"]
+    input: "predicted_mask_roi"
+    backbone: "convnext"
+    fusion: "none"
+    metadata: false
+    loss: "weighted_cross_entropy"
+
+  # --- Group 5-6: Dual-domain ---
+  baseline_e:
+    description: "Predicted ROI → ConvNeXt + Swin → Concatenation → Softmax"
+    research_questions: ["RQ3", "RQ5"]
+    input: "predicted_mask_roi"
+    backbone: "convnext+swin"
+    fusion: "concatenation"
+    metadata: false
+    loss: "weighted_cross_entropy"
+
+  # --- Group 7: Metadata integration ---
+  baseline_f:
+    description: "Predicted ROI → ConvNeXt + Swin + Metadata → Concatenation → Softmax"
+    research_questions: ["RQ4", "RQ5"]
+    input: "predicted_mask_roi"
+    backbone: "convnext+swin"
+    fusion: "concatenation"
+    metadata: true
+    loss: "weighted_cross_entropy"
+
+  # --- Group 8-13: Proposed system ---
+  proposed:
+    description: "Full proposed system with cross-attention fusion"
+    research_questions: ["RQ1", "RQ2", "RQ3", "RQ4", "RQ5", "RQ6", "RQ7"]
+    input: "predicted_mask_roi"
+    backbone: "convnext+swin"
+    fusion: "cross_attention"
+    metadata: true
+    loss: "weighted_cross_entropy"
+    calibration: true
+    uncertainty: true
+    xai: true
+
+# --- Ablation Studies ---
+ablations:
+  no_segmentation:
+    description: "Proposed system without segmentation (raw input)"
+    base: "proposed"
+    override:
+      input: "raw"
+
+  gt_mask:
+    description: "Proposed system with ground-truth mask (where available)"
+    base: "proposed"
+    override:
+      input: "gt_mask_roi"
+
+  no_convnext:
+    description: "Proposed system without ConvNeXt branch"
+    base: "proposed"
+    override:
+      backbone: "swin"
+
+  no_swin:
+    description: "Proposed system without Swin branch"
+    base: "proposed"
+    override:
+      backbone: "convnext"
+
+  no_metadata:
+    description: "Proposed system without metadata"
+    base: "proposed"
+    override:
+      metadata: false
+
+  concat_fusion:
+    description: "Cross-attention replaced with concatenation"
+    base: "proposed"
+    override:
+      fusion: "concatenation"
+
+  focal_loss:
+    description: "Cross-entropy replaced with focal loss"
+    base: "proposed"
+    override:
+      loss: "weighted_focal_loss"
+
+  uncalibrated:
+    description: "Without temperature scaling calibration"
+    base: "proposed"
+    override:
+      calibration: false
+
+  no_selective_prediction:
+    description: "Without uncertainty-aware rejection"
+    base: "proposed"
+    override:
+      uncertainty: false

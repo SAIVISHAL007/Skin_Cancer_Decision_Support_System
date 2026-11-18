@@ -1,0 +1,45 @@
+# Byte-compiled / optimized
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual environment
+venv/
+.venv/
+env/
+.env/
+.sf/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+Thumbs.db
+.DS_Store
+
+# Datasets (large files)
+datasets/
+*.zip
+*.tar.gz
+*.tar
+
+# Experiment outputs (large)
+experiments/checkpoints/*.pt
+experiments/checkpoints/*.pth
+experiments/predictions/*.csv
+experiments/predictions/*.json
+
+# Logs
+*.log
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Distribution
+dist/
+build/
+*.egg-info/

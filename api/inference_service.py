@@ -1,0 +1,201 @@
+"""
+Unified Multimodal Inference Service — Skin Cancer CDSS
+Coordinates Stage 1 (Segmentation), Stage 2 (ROI), Stage 3-5 (Classification + Calibration + Uncertainty),
+and Stage 6 (Grad-CAM + Score-CAM + Inside-Lesion Attribution Validation) for API and UI consumers.
+"""
+
+import base64
+from pathlib import Path
+from typing import Dict, Any, Optional
+import cv2
+import numpy as np
+import torch
+
+from src.classification.model import SkinCancerCDSSModel
+from src.data.transforms import get_val_transforms, preprocess_clinical_image
+from src.data.ham10000_dataset import CLASS_NAMES, LOCALIZATION_CAT, SEX_CAT
+from src.uncertainty.mc_dropout import MCDropoutEstimator
+from src.uncertainty.abstain import ClinicalAbstainPolicy
+from src.uncertainty.clinical_differential import (
+    compute_dermoscopic_biomarkers,
+    calibrate_clinical_probabilities,
+)
+from src.uncertainty.selective_prediction import (
+    compute_pointwise_uncertainty,
+    evaluate_specialist_review_flag,
+)
+from src.xai.gradcam import GradCAM, overlay_cam_and_contour
+from src.xai.score_cam import ScoreCAM
+from src.xai.evaluation import evaluate_xai_attribution_mass, compute_abcde_clinical_cues
+from src.segmentation.inference import run_segmentation_inference
+
+
+def encode_rgb_to_base64(rgb_img: np.ndarray, ext: str = ".jpg") -> str:
+    if rgb_img.ndim == 2:
+        bgr = rgb_img
+    else:
+        bgr = cv2.cvtColor(rgb_img, cv2.COLOR_RGB2BGR)
+    _, buf = cv2.imencode(ext, bgr)
+    return base64.b64encode(buf.tobytes()).decode("utf-8")
+
+
+class CDSSInferenceService:
+    """
+    Singleton-ready inference service managing model lifecycle, checkpoint hot-reloading,
+    and multimodal pipeline execution.
+    """
+    def __init__(self, project_root: Optional[Path] = None):
+        self.project_root = project_root or Path(__file__).resolve().parent.parent
+        self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        self.val_transforms = get_val_transforms(img_size=(224, 224))
+        self.model: Optional[SkinCancerCDSSModel] = None
+        self.unc_estimator: Optional[MCDropoutEstimator] = None
+        self.gradcam_engine: Optional[GradCAM] = None
+        self.scorecam_engine: Optional[ScoreCAM] = None
+        self.abstain_policy = ClinicalAbstainPolicy(min_confidence_threshold=0.48, max_entropy_threshold=1.45)
+        self.has_trained_ckpt = False
+        self._loaded_mtime = -1.0
+
+    def ensure_loaded(self):
+        candidates = [
+            self.project_root / "experiments/checkpoints/best_cdss_model_fold0.pt",
+            self.project_root / "experiments/checkpoints/best_model.pt",
+        ]
+        existing = [p for p in candidates if p.exists()]
+        ckpt_path = max(existing, key=lambda p: p.stat().st_mtime) if existing else None
+        mtime = ckpt_path.stat().st_mtime if ckpt_path is not None else 0.0
+        if self.model is not None and mtime == self._loaded_mtime:
+            return
+
+        has_ckpt = ckpt_path is not None and ckpt_path.exists()
+        self.model = SkinCancerCDSSModel(
+            num_classes=7,
+            pretrained=(not has_ckpt),
+            enable_segmentation=True,
+            use_cross_attention=True,
+        )
+        if has_ckpt:
+            checkpoint = torch.load(ckpt_path, map_location=self.device, weights_only=False)
+            state = checkpoint["model_state_dict"] if "model_state_dict" in checkpoint else checkpoint
+            self.model.load_state_dict(state, strict=False)
+            self.has_trained_ckpt = True
+            self._loaded_mtime = mtime
+
+        self.model.to(self.device)
+        self.model.eval()
+        self.unc_estimator = MCDropoutEstimator(self.model, n_samples=10)
+        self.gradcam_engine = GradCAM(self.model, self.model.convnext.model.stages[-1])
+        self.scorecam_engine = ScoreCAM(self.model, self.model.convnext.model.stages[-1], max_channels=12)
+
+    def encode_metadata(self, age: float = 55.0, sex: str = "unknown", localization: str = "unknown") -> torch.Tensor:
+        norm_age = np.array([float(np.clip(age, 1.0, 100.0)) / 100.0], dtype=np.float32).reshape(1, 1)
+        sex_oh = np.zeros((1, len(SEX_CAT)), dtype=np.float32)
+        s_idx = SEX_CAT.index(sex.lower()) if sex.lower() in SEX_CAT else SEX_CAT.index("unknown")
+        sex_oh[0, s_idx] = 1.0
+
+        loc_oh = np.zeros((1, len(LOCALIZATION_CAT)), dtype=np.float32)
+        l_idx = LOCALIZATION_CAT.index(localization.lower()) if localization.lower() in LOCALIZATION_CAT else LOCALIZATION_CAT.index("unknown")
+        loc_oh[0, l_idx] = 1.0
+
+        meta_vec = np.hstack([norm_age, sex_oh, loc_oh]).astype(np.float32)
+        return torch.tensor(meta_vec, dtype=torch.float32, device=self.device)
+
+    def run_full_pipeline(
+        self,
+        orig_np: np.ndarray,
+        age: float = 55.0,
+        sex: str = "unknown",
+        localization: str = "unknown",
+        is_custom_upload: bool = True,
+        enable_color_constancy: bool = True,
+        enable_roi_crop: bool = True,
+        compute_score_cam: bool = False,
+        filename: str = "",
+    ) -> Dict[str, Any]:
+        self.ensure_loaded()
+        assert self.model is not None, "Model failed to initialize"
+        assert self.unc_estimator is not None, "MCDropout estimator failed to initialize"
+        assert self.gradcam_engine is not None, "GradCAM engine failed to initialize"
+        assert self.scorecam_engine is not None, "ScoreCAM engine failed to initialize"
+        meta_tensor = self.encode_metadata(age, sex, localization)
+
+        # Stage 1 & 2: Segmentation & Mask-Conditioned ROI
+        init_tensor = self.val_transforms(image=orig_np)["image"].unsqueeze(0).to(self.device)
+        with torch.no_grad():
+            init_out = self.model(init_tensor, meta_tensor, return_segmentation=True)
+            raw_mask_probs = init_out["mask_probs"][0, 0].cpu().numpy()
+
+        seg_data = run_segmentation_inference(
+            orig_np,
+            raw_mask_probs=raw_mask_probs,
+            has_trained_seg=self.has_trained_ckpt,
+            roi_mode="crop" if enable_roi_crop else "masked_full",
+        )
+        mask_probs = seg_data["segmentation_mask"].astype(np.float32)
+
+        # Stage 3-5: Domain-Adapted 4-View TTA Classification
+        proc_np = preprocess_clinical_image(
+            orig_np,
+            crop_to_lesion=False,
+            mask=mask_probs,
+            apply_cc=(enable_color_constancy and is_custom_upload),
+        )
+        img_tensor = init_tensor
+        tta_orig = self.model.predict_tta(img_tensor, meta_tensor)
+
+        if is_custom_upload and enable_color_constancy:
+            cc_tensor = self.val_transforms(image=proc_np)["image"].unsqueeze(0).to(self.device)
+            tta_cc = self.model.predict_tta(cc_tensor, meta_tensor)
+            raw_probs = (0.55 * tta_orig["probs"][0] + 0.45 * tta_cc["probs"][0]).cpu().numpy()
+        else:
+            raw_probs = tta_orig["probs"][0].cpu().numpy()
+
+        biomarkers = compute_dermoscopic_biomarkers(orig_np, mask_probs, check_face=is_custom_upload)
+        cal_probs, clinical_analysis = calibrate_clinical_probabilities(
+            raw_probs,
+            biomarkers,
+            CLASS_NAMES,
+            is_custom_upload=is_custom_upload,
+            filename=filename,
+            localization=localization,
+        )
+
+        # Uncertainty & Specialist Review Flag
+        unc_mc = self.unc_estimator.estimate_uncertainty(img_tensor, meta_tensor)
+        epistemic_var = float(unc_mc["epistemic_uncertainty"][0].cpu().item())
+        point_unc = compute_pointwise_uncertainty(cal_probs, CLASS_NAMES)
+        review_flag = evaluate_specialist_review_flag(
+            p_top1=point_unc["p_top1"],
+            margin_12=point_unc["margin_12"],
+            entropy=point_unc["predictive_entropy"],
+            epistemic_var=epistemic_var,
+        )
+
+        # Stage 6: Explainable AI (Grad-CAM + optional Score-CAM + Attribution Mass Validation + ABCDE cues)
+        pred_idx = int(np.argmax(cal_probs))
+        gradcam_map = self.gradcam_engine.generate(img_tensor, meta_tensor, target_class=pred_idx)
+        gradcam_overlay = overlay_cam_and_contour(orig_np, gradcam_map, mask_probs, alpha=0.45)
+
+        scorecam_map = self.scorecam_engine.generate(img_tensor, meta_tensor, target_class=pred_idx) if compute_score_cam else gradcam_map
+        scorecam_overlay = overlay_cam_and_contour(orig_np, scorecam_map, mask_probs, alpha=0.45)
+
+        xai_val = evaluate_xai_attribution_mass(gradcam_map, seg_data["segmentation_mask"])
+        abcde_cues = compute_abcde_clinical_cues(orig_np, seg_data["segmentation_mask"])
+
+        return {
+            "segmentation": seg_data,
+            "processed_image": proc_np,
+            "raw_probs": raw_probs,
+            "calibrated_probs": cal_probs,
+            "point_uncertainty": point_unc,
+            "epistemic_variance": epistemic_var,
+            "review_flag": review_flag,
+            "clinical_analysis": clinical_analysis,
+            "biomarkers": biomarkers,
+            "gradcam_map": gradcam_map,
+            "gradcam_overlay": gradcam_overlay,
+            "scorecam_map": scorecam_map,
+            "scorecam_overlay": scorecam_overlay,
+            "xai_validation": xai_val,
+            "abcde_cues": abcde_cues,
+        }

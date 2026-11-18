@@ -1,0 +1,115 @@
+# ==============================================================================
+# Model Configuration — Skin Cancer CDSS
+# ==============================================================================
+
+# --- Segmentation Model ---
+segmentation:
+  architecture: "lednet_swin_umamba"
+  encoder:
+    # Swin-UMamba encoder settings
+    type: "swin_umamba"
+    embed_dim: 96
+    depths: [2, 2, 6, 2]
+    num_heads: [3, 6, 12, 24]
+    window_size: 7
+    patch_size: 4
+    mamba_fallback: true  # Use PyTorch fallback if native mamba unavailable
+  decoder:
+    type: "u_shaped"
+    skip_connections: true
+    refinement_blocks: true
+  lednet:
+    # LEDNet components
+    dam:
+      enabled: true
+      feature_channels: 64
+    egm:
+      enabled: true
+      edge_channels: 1
+    edge_loss_alpha: 1.0
+    change_loss_beta: 0.5
+  input_size: [256, 256]
+  output_channels: 1
+
+# --- Classification Backbones ---
+backbones:
+  # Local feature extractor
+  convnext:
+    resource_constrained:
+      variant: "convnext_tiny"
+      pretrained: true
+      feature_dim: 768
+      spatial_output: true
+    standard:
+      variant: "convnext_base"
+      pretrained: true
+      feature_dim: 1024
+      spatial_output: true
+
+  # Global feature extractor
+  swin:
+    resource_constrained:
+      variant: "swin_tiny_patch4_window7_224"
+      pretrained: true
+      feature_dim: 768
+      spatial_output: true
+    standard:
+      variant: "swin_base_patch4_window7_224"
+      pretrained: true
+      feature_dim: 1024
+      spatial_output: true
+
+  # Baselines
+  resnet50:
+    pretrained: true
+    feature_dim: 2048
+  densenet169:
+    pretrained: true
+    feature_dim: 1664
+
+# --- Metadata MLP ---
+metadata:
+  input_fields:
+    age:
+      type: "continuous"
+      normalization: "standard"
+      missing_strategy: "indicator"
+    sex:
+      type: "categorical"
+      categories: ["male", "female", "unknown"]
+      missing_strategy: "unknown_category"
+    localization:
+      type: "categorical"
+      categories: null  # Will be determined from data
+      missing_strategy: "unknown_category"
+  mlp:
+    hidden_dims: [64, 32]
+    output_dim: 32
+    dropout: 0.2
+    activation: "relu"
+
+# --- Fusion ---
+fusion:
+  cross_attention:
+    enabled: true
+    num_heads: 8
+    embed_dim: 256  # Projection dimension for Q, K, V
+    dropout: 0.1
+    query_source: "swin"     # Global features as Q
+    key_source: "convnext"   # Local features as K
+    value_source: "convnext" # Local features as V
+  concatenation:
+    enabled: true  # Always available as baseline
+
+# --- Classification Head ---
+classifier:
+  hidden_dims: [512, 256]
+  dropout: 0.3
+  num_classes: 7
+  activation: "relu"
+
+# --- Calibration ---
+calibration:
+  method: "temperature_scaling"
+  initial_temperature: 1.5
+  optimize_on: "validation"  # Never on test set

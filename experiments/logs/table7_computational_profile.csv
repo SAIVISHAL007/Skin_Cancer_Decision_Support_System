@@ -1,0 +1,2 @@
+Mode,Backbones,Total Parameters,Trainable Parameters,Checkpoint Size (MB),Mean Inference Latency (ms/image),Mixed Precision (AMP)
+Resource-Constrained Mode (RTX 3050 6GB VRAM),ConvNeXt-Tiny + Swin-Tiny + Swin-UMamba + Cross-Attn,"71,538,756 (71.54M)","71,538,756 (71.54M)",275.41,21.95,Enabled (FP16)

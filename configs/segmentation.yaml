@@ -1,0 +1,82 @@
+# ==============================================================================
+# Segmentation Training Configuration — Skin Cancer CDSS
+# ==============================================================================
+
+training:
+  # --- Optimizer ---
+  optimizer:
+    type: "adamw"
+    lr: 1.0e-4
+    weight_decay: 0.01
+    betas: [0.9, 0.999]
+
+  # --- Scheduler ---
+  scheduler:
+    type: "cosine_annealing"
+    T_max: 100
+    eta_min: 1.0e-6
+
+  # --- Training Loop ---
+  epochs: 100
+  batch_size: 8
+  gradient_accumulation_steps: 1
+  max_grad_norm: 1.0
+
+  # --- Mixed Precision ---
+  amp:
+    enabled: true
+    dtype: "float16"
+
+  # --- Loss ---
+  loss:
+    primary: "dice_bce"  # Combined Dice + BCE
+    dice_weight: 1.0
+    bce_weight: 1.0
+    edge_loss:
+      enabled: true
+      alpha: 1.0   # Edge loss weight
+      beta: 0.5    # Change-map loss weight
+      type: "bce"
+
+  # --- Data Loading ---
+  num_workers: 4
+  pin_memory: true
+
+  # --- Checkpointing ---
+  checkpoint:
+    save_best: true
+    save_last: true
+    monitor: "val_dice"
+    mode: "max"
+    save_frequency: 10
+
+  # --- Early Stopping ---
+  early_stopping:
+    enabled: true
+    patience: 20
+    min_delta: 0.001
+
+  # --- Reproducibility ---
+  seed: 42
+  deterministic: true
+
+  # --- Input ---
+  image_size: [256, 256]
+
+# --- Evaluation ---
+evaluation:
+  metrics:
+    - "dice"
+    - "iou"
+    - "sensitivity"
+    - "specificity"
+    - "pixel_accuracy"
+  threshold: 0.5
+  generate_visualizations: true
+  num_visualization_samples: 20
+
+# --- Datasets to evaluate ---
+eval_datasets:
+  - "isic2017"
+  - "isic2018"
+  - "ph2"

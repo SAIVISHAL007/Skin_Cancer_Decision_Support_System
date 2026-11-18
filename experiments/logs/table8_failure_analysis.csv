@@ -1,0 +1,7 @@
+Image ID,Ground Truth,Predicted Top-1,Top-1 Confidence,Top-1/Top-2 Margin,Entropy H(p),Caught by Specialist Review Flag,Technical Explanation
+ISIC_0033811,AKIEC,BKL,0.842,0.716,0.523,No (High-Confidence Error),Overlapping pigment/keratotic features between AKIEC and BKL; Top-2 candidate was AKIEC (0.13).
+ISIC_0026984,AKIEC,BKL,0.863,0.788,0.504,No (High-Confidence Error),Overlapping pigment/keratotic features between AKIEC and BKL; Top-2 candidate was AKIEC (0.07).
+ISIC_0027668,AKIEC,MEL,0.351,0.005,1.122,Yes (Flagged for Review),Overlapping pigment/keratotic features between AKIEC and MEL; Top-2 candidate was AKIEC (0.35).
+ISIC_0027562,AKIEC,BKL,0.485,0.014,0.859,Yes (Flagged for Review),Overlapping pigment/keratotic features between AKIEC and BKL; Top-2 candidate was AKIEC (0.47).
+ISIC_0024710,AKIEC,BCC,0.935,0.874,0.261,No (High-Confidence Error),Overlapping pigment/keratotic features between AKIEC and BCC; Top-2 candidate was AKIEC (0.06).
+ISIC_0027294,AKIEC,BCC,0.606,0.228,0.756,No (High-Confidence Error),Overlapping pigment/keratotic features between AKIEC and BCC; Top-2 candidate was AKIEC (0.38).

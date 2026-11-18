@@ -1,0 +1,81 @@
+# ==============================================================================
+# Classification Training Configuration — Skin Cancer CDSS
+# ==============================================================================
+
+training:
+  # --- Optimizer ---
+  optimizer:
+    type: "adamw"
+    lr: 1.0e-4
+    weight_decay: 0.01
+    betas: [0.9, 0.999]
+
+  # --- Scheduler ---
+  scheduler:
+    type: "cosine_annealing_warm_restarts"
+    T_0: 10
+    T_mult: 2
+    eta_min: 1.0e-6
+
+  # --- Training Loop ---
+  epochs: 50
+  batch_size: 32
+  gradient_accumulation_steps: 1
+  max_grad_norm: 1.0
+
+  # --- Mixed Precision ---
+  amp:
+    enabled: true
+    dtype: "float16"
+
+  # --- Loss ---
+  loss:
+    type: "weighted_cross_entropy"  # or "weighted_focal_loss"
+    focal_gamma: 2.0
+    focal_alpha: null  # Use class weights
+    class_weights: "auto"  # Computed from training fold
+    label_smoothing: 0.1
+
+  # --- Regularization ---
+  dropout: 0.3
+  weight_decay: 0.01
+
+  # --- Data Loading ---
+  num_workers: 4
+  pin_memory: true
+  prefetch_factor: 2
+
+  # --- Checkpointing ---
+  checkpoint:
+    save_best: true
+    save_last: true
+    monitor: "val_balanced_accuracy"
+    mode: "max"
+    save_frequency: 5  # Every N epochs
+
+  # --- Early Stopping ---
+  early_stopping:
+    enabled: true
+    patience: 15
+    min_delta: 0.001
+
+  # --- Reproducibility ---
+  seed: 42
+  deterministic: true
+
+# --- Resource Modes ---
+resource_constrained:
+  batch_size: 16
+  gradient_accumulation_steps: 2
+  image_size: [224, 224]
+  num_workers: 2
+  backbone_convnext: "convnext_tiny"
+  backbone_swin: "swin_tiny_patch4_window7_224"
+
+standard:
+  batch_size: 32
+  gradient_accumulation_steps: 1
+  image_size: [224, 224]
+  num_workers: 4
+  backbone_convnext: "convnext_base"
+  backbone_swin: "swin_base_patch4_window7_224"

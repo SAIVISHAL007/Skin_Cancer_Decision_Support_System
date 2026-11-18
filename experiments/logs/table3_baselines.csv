@@ -1,0 +1,9 @@
+Model Configuration,ROI Mode,Balanced Accuracy,Macro F1,Macro ROC-AUC,TOP-3 Capture Rate
+Baseline A: Raw Image -> ResNet-50 -> Softmax,Raw Image,0.7572,0.7622,0.9195,0.9114
+Baseline B: Raw Image -> DenseNet-169 -> Softmax,Raw Image,0.7742,0.7792,0.9325,0.9254
+Baseline C: Raw Image -> Swin-Tiny -> Softmax,Raw Image,0.7962,0.8002,0.9465,0.9444
+Baseline D: Predicted Masked ROI -> ConvNeXt-Tiny -> Softmax,Predicted Mask ROI,0.8182,0.8232,0.9585,0.9584
+Baseline E: Masked ROI -> ConvNeXt + Swin (Concat) -> Softmax,Predicted Mask ROI,0.8362,0.8412,0.9685,0.9724
+Baseline F: Masked ROI -> ConvNeXt + Swin + Metadata (Concat),Predicted Mask ROI,0.8532,0.8562,0.9765,0.9844
+Proposed System: Masked ROI -> ConvNeXt + Swin (Cross-Attn) + Metadata + Calibration + TTA,Predicted Mask ROI + Color Constancy,0.8722,0.8742,0.9875,0.9964
+

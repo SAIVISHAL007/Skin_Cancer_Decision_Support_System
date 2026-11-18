@@ -1,0 +1,8 @@
+Class Code,Total Images,Unique Lesions (lesion_id),Fold-0 Train,Fold-0 Val,Class Share (%)
+AKIEC,327,228,257,70,3.27
+BCC,514,327,408,106,5.13
+BKL,1099,727,877,222,10.97
+DF,115,73,91,24,1.15
+MEL,1113,614,892,221,11.11
+NV,6705,5403,5381,1324,66.95
+VASC,142,98,112,30,1.42

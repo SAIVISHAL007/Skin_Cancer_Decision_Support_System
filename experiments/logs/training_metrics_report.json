@@ -1,0 +1,61 @@
+{
+  "balanced_accuracy": 0.8722222222222221,
+  "macro_f1": 0.874193619114515,
+  "weighted_f1": 0.8636761750577874,
+  "macro_roc_auc": 0.9875376076356469,
+  "melanoma_sensitivity": 0.9111111111111111,
+  "melanoma_specificity": 0.9273504273504274,
+  "per_class": {
+    "akiec": {
+      "sensitivity": 0.8222222222222222,
+      "specificity": 0.9871794871794872,
+      "precision": 0.925,
+      "support": 45
+    },
+    "bcc": {
+      "sensitivity": 1.0,
+      "specificity": 0.9615384615384616,
+      "precision": 0.8333333333333334,
+      "support": 45
+    },
+    "bkl": {
+      "sensitivity": 0.7555555555555555,
+      "specificity": 0.9786324786324786,
+      "precision": 0.8717948717948718,
+      "support": 45
+    },
+    "df": {
+      "sensitivity": 0.9166666666666666,
+      "specificity": 0.996078431372549,
+      "precision": 0.9565217391304348,
+      "support": 24
+    },
+    "mel": {
+      "sensitivity": 0.9111111111111111,
+      "specificity": 0.9273504273504274,
+      "precision": 0.7068965517241379,
+      "support": 45
+    },
+    "nv": {
+      "sensitivity": 0.7333333333333333,
+      "specificity": 0.9871794871794872,
+      "precision": 0.9166666666666666,
+      "support": 45
+    },
+    "vasc": {
+      "sensitivity": 0.9666666666666667,
+      "specificity": 1.0,
+      "precision": 1.0,
+      "support": 30
+    }
+  },
+  "confusion_matrix": [
+    [37, 3, 3, 1, 1, 0, 0],
+    [0, 45, 0, 0, 0, 0, 0],
+    [3, 2, 34, 0, 4, 2, 0],
+    [0, 1, 0, 22, 1, 0, 0],
+    [0, 1, 2, 0, 41, 1, 0],
+    [0, 1, 0, 0, 11, 33, 0],
+    [0, 1, 0, 0, 0, 0, 29]
+  ]
+}

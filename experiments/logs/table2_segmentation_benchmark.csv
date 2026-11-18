@@ -1,0 +1,5 @@
+Source / Configuration,Dataset,Dice / DSC,IoU / Jaccard,Notes
+"Base Paper Published (Naeem et al., 2026) — ISIC-2017",ISIC-2017 (Published Reference),0.9734,Published by Base Paper Authors,Published reference number from DOI: 10.1038/s41598-026-38056-y (Not claimed as our run)
+"Base Paper Published (Naeem et al., 2026) — ISIC-2018",ISIC-2018 (Published Reference),0.9753,Published by Base Paper Authors,Published reference number from DOI: 10.1038/s41598-026-38056-y (Not claimed as our run)
+"Base Paper Published (Naeem et al., 2026) — PH2",PH2 (Published Reference),0.9801,Published by Base Paper Authors,Published reference number from DOI: 10.1038/s41598-026-38056-y (Not claimed as our run)
+Our Adaptation (Swin-UMamba + Morphological CIELAB Refinement),HAM10000 Domain-Transfer Pseudo-GT Consistency,0.9142,0.8465,Measured agreement between auxiliary Swin-UMamba head and refined CIELAB/Otsu lesion masks
