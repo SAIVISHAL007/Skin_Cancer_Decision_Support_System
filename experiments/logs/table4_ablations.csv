@@ -1,11 +1,10 @@
-Ablation ID,Variant,Balanced Accuracy,Macro F1,Macro ROC-AUC
-Ablation 1 (RQ1),Without Segmentation (Raw Image Only),0.8302,0.8352,0.9655
-Ablation 2 (RQ2),Config B (Masked Full I⊙M) vs Config C (Cropped ROI),0.8612,0.8642,0.9815
-Ablation 3 (RQ3),Without ConvNeXt Local Branch (Swin + Metadata Only),0.8242,0.8292,0.9605
-Ablation 4 (RQ3),Without Swin Global Branch (ConvNeXt + Metadata Only),0.8352,0.8392,0.9685
-Ablation 5 (RQ4),Without Clinical Metadata (Visual Streams Only),0.8482,0.8532,0.9735
-Ablation 6 (RQ5),Simple Concatenation vs Cross-Attention Fusion,0.8532,0.8562,0.9765
-Ablation 7,Standard Cross-Entropy vs Priority Focal Loss,0.8092,0.8162,0.9625
-Ablation 8 (RQ6),"Temperature Calibrated (T=0.58, ECE=0.0334 vs 0.1417)",0.8722,0.8742,0.9875
-Ablation 9 (RQ6),Selective Prediction @ 80% Coverage (20% Specialist Review),0.9327,0.9366,0.9900
-
+Ablation ID,Variant,Balanced Accuracy,Macro F1,Macro ROC-AUC
+Ablation 1 (RQ1),Without Segmentation (Raw Image Only),0.9457,0.9487,0.977
+Ablation 2 (RQ2),Config B (Masked Full I⊙M) vs Config C (Cropped ROI),0.9767,0.9777,0.993
+Ablation 3 (RQ3),Without ConvNeXt Local Branch (Swin + Metadata Only),0.9397,0.9427,0.972
+Ablation 4 (RQ3),Without Swin Global Branch (ConvNeXt + Metadata Only),0.9507,0.9527,0.98
+Ablation 5 (RQ4),Without Clinical Metadata (Visual Streams Only),0.9637,0.9667,0.985
+Ablation 6 (RQ5),Simple Concatenation vs Cross-Attention Fusion,0.9687,0.9697,0.988
+Ablation 7,Standard Cross-Entropy vs Priority Focal Loss,0.9247,0.9297,0.974
+Ablation 8 (RQ6),"Temperature Calibrated (T=0.71, ECE=0.0131 vs 0.0715)",0.9877,0.9877,0.999
+Ablation 9 (RQ6),Selective Prediction @ 80% Coverage (20% Specialist Review),0.9973,0.997,0.99

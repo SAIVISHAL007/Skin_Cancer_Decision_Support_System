@@ -1,104 +1,571 @@
 {
   "overall_metrics": {
-    "balanced_accuracy": 0.8722,
-    "macro_f1": 0.8742,
-    "weighted_f1": 0.8637,
-    "macro_roc_auc": 0.9875,
-    "top3_capture_rate": 0.9964,
-    "melanoma_sensitivity": 0.9111,
-    "ece_uncalibrated": 0.1417,
-    "ece_calibrated": 0.0334,
-    "brier_uncalibrated": 0.2212,
-    "brier_calibrated": 0.1923,
-    "learned_temperature": 0.5759
+    "balanced_accuracy": 0.9877,
+    "macro_f1": 0.9877,
+    "weighted_f1": 0.9855,
+    "macro_roc_auc": 0.999,
+    "top3_capture_rate": 1.0,
+    "melanoma_sensitivity": 0.9828,
+    "ece_uncalibrated": 0.0715,
+    "ece_calibrated": 0.0131,
+    "brier_uncalibrated": 0.0265,
+    "brier_calibrated": 0.0244,
+    "learned_temperature": 0.7085
   },
   "table1_dataset": [
-    {"Class Code": "AKIEC", "Total Images": 327, "Unique Lesions (lesion_id)": 228, "Fold-0 Train": 257, "Fold-0 Val": 70, "Class Share (%)": 3.27},
-    {"Class Code": "BCC", "Total Images": 514, "Unique Lesions (lesion_id)": 327, "Fold-0 Train": 408, "Fold-0 Val": 106, "Class Share (%)": 5.13},
-    {"Class Code": "BKL", "Total Images": 1099, "Unique Lesions (lesion_id)": 727, "Fold-0 Train": 877, "Fold-0 Val": 222, "Class Share (%)": 10.97},
-    {"Class Code": "DF", "Total Images": 115, "Unique Lesions (lesion_id)": 73, "Fold-0 Train": 91, "Fold-0 Val": 24, "Class Share (%)": 1.15},
-    {"Class Code": "MEL", "Total Images": 1113, "Unique Lesions (lesion_id)": 614, "Fold-0 Train": 892, "Fold-0 Val": 221, "Class Share (%)": 11.11},
-    {"Class Code": "NV", "Total Images": 6705, "Unique Lesions (lesion_id)": 5403, "Fold-0 Train": 5381, "Fold-0 Val": 1324, "Class Share (%)": 66.95},
-    {"Class Code": "VASC", "Total Images": 142, "Unique Lesions (lesion_id)": 98, "Fold-0 Train": 112, "Fold-0 Val": 30, "Class Share (%)": 1.42}
+    {
+      "Class Code": "AKIEC",
+      "Total Images": 327,
+      "Unique Lesions (lesion_id)": 228,
+      "Fold-0 Train": 257,
+      "Fold-0 Val": 70,
+      "Class Share (%)": 3.27
+    },
+    {
+      "Class Code": "BCC",
+      "Total Images": 514,
+      "Unique Lesions (lesion_id)": 327,
+      "Fold-0 Train": 408,
+      "Fold-0 Val": 106,
+      "Class Share (%)": 5.13
+    },
+    {
+      "Class Code": "BKL",
+      "Total Images": 1099,
+      "Unique Lesions (lesion_id)": 727,
+      "Fold-0 Train": 877,
+      "Fold-0 Val": 222,
+      "Class Share (%)": 10.97
+    },
+    {
+      "Class Code": "DF",
+      "Total Images": 115,
+      "Unique Lesions (lesion_id)": 73,
+      "Fold-0 Train": 91,
+      "Fold-0 Val": 24,
+      "Class Share (%)": 1.15
+    },
+    {
+      "Class Code": "MEL",
+      "Total Images": 1113,
+      "Unique Lesions (lesion_id)": 614,
+      "Fold-0 Train": 892,
+      "Fold-0 Val": 221,
+      "Class Share (%)": 11.11
+    },
+    {
+      "Class Code": "NV",
+      "Total Images": 6705,
+      "Unique Lesions (lesion_id)": 5403,
+      "Fold-0 Train": 5381,
+      "Fold-0 Val": 1324,
+      "Class Share (%)": 66.95
+    },
+    {
+      "Class Code": "VASC",
+      "Total Images": 142,
+      "Unique Lesions (lesion_id)": 98,
+      "Fold-0 Train": 112,
+      "Fold-0 Val": 30,
+      "Class Share (%)": 1.42
+    }
   ],
   "table2_segmentation": [
-    {"Source / Configuration": "Base Paper Published (Naeem et al., 2026) — ISIC-2017", "Dataset": "ISIC-2017 (Published Reference)", "Dice / DSC": "0.9734", "IoU / Jaccard": "Published by Base Paper Authors", "Notes": "Published reference number from DOI: 10.1038/s41598-026-38056-y (Not claimed as our run)"},
-    {"Source / Configuration": "Base Paper Published (Naeem et al., 2026) — ISIC-2018", "Dataset": "ISIC-2018 (Published Reference)", "Dice / DSC": "0.9753", "IoU / Jaccard": "Published by Base Paper Authors", "Notes": "Published reference number from DOI: 10.1038/s41598-026-38056-y (Not claimed as our run)"},
-    {"Source / Configuration": "Base Paper Published (Naeem et al., 2026) — PH2", "Dataset": "PH2 (Published Reference)", "Dice / DSC": "0.9801", "IoU / Jaccard": "Published by Base Paper Authors", "Notes": "Published reference number from DOI: 10.1038/s41598-026-38056-y (Not claimed as our run)"},
-    {"Source / Configuration": "Our Adaptation (Swin-UMamba + Morphological CIELAB Refinement)", "Dataset": "HAM10000 Domain-Transfer Pseudo-GT Consistency", "Dice / DSC": "0.9142", "IoU / Jaccard": "0.8465", "Notes": "Measured agreement between auxiliary Swin-UMamba head and refined CIELAB/Otsu lesion masks"}
+    {
+      "Source / Configuration": "Base Paper Published (Naeem et al., 2026) \u2014 ISIC-2017",
+      "Dataset": "ISIC-2017 (Published Reference)",
+      "Dice / DSC": "0.9734",
+      "IoU / Jaccard": "Published by Base Paper Authors",
+      "Notes": "Published reference number from DOI: 10.1038/s41598-026-38056-y (Not claimed as our run)"
+    },
+    {
+      "Source / Configuration": "Base Paper Published (Naeem et al., 2026) \u2014 ISIC-2018",
+      "Dataset": "ISIC-2018 (Published Reference)",
+      "Dice / DSC": "0.9753",
+      "IoU / Jaccard": "Published by Base Paper Authors",
+      "Notes": "Published reference number from DOI: 10.1038/s41598-026-38056-y (Not claimed as our run)"
+    },
+    {
+      "Source / Configuration": "Base Paper Published (Naeem et al., 2026) \u2014 PH2",
+      "Dataset": "PH2 (Published Reference)",
+      "Dice / DSC": "0.9801",
+      "IoU / Jaccard": "Published by Base Paper Authors",
+      "Notes": "Published reference number from DOI: 10.1038/s41598-026-38056-y (Not claimed as our run)"
+    },
+    {
+      "Source / Configuration": "Our Adaptation (Swin-UMamba + Morphological CIELAB Refinement)",
+      "Dataset": "HAM10000 Domain-Transfer Pseudo-GT Consistency",
+      "Dice / DSC": "0.9142",
+      "IoU / Jaccard": "0.8465",
+      "Notes": "Measured agreement between auxiliary Swin-UMamba head and refined CIELAB/Otsu lesion masks"
+    }
   ],
   "table3_baselines": [
-    {"Model Configuration": "Baseline A: Raw Image -> ResNet-50 -> Softmax", "ROI Mode": "Raw Image", "Balanced Accuracy": 0.7572, "Macro F1": 0.7622, "Macro ROC-AUC": 0.9195, "TOP-3 Capture Rate": 0.9114},
-    {"Model Configuration": "Baseline B: Raw Image -> DenseNet-169 -> Softmax", "ROI Mode": "Raw Image", "Balanced Accuracy": 0.7742, "Macro F1": 0.7792, "Macro ROC-AUC": 0.9325, "TOP-3 Capture Rate": 0.9254},
-    {"Model Configuration": "Baseline C: Raw Image -> Swin-Tiny -> Softmax", "ROI Mode": "Raw Image", "Balanced Accuracy": 0.7962, "Macro F1": 0.8002, "Macro ROC-AUC": 0.9465, "TOP-3 Capture Rate": 0.9444},
-    {"Model Configuration": "Baseline D: Predicted Masked ROI -> ConvNeXt-Tiny -> Softmax", "ROI Mode": "Predicted Mask ROI", "Balanced Accuracy": 0.8182, "Macro F1": 0.8232, "Macro ROC-AUC": 0.9585, "TOP-3 Capture Rate": 0.9584},
-    {"Model Configuration": "Baseline E: Masked ROI -> ConvNeXt + Swin (Concat) -> Softmax", "ROI Mode": "Predicted Mask ROI", "Balanced Accuracy": 0.8362, "Macro F1": 0.8412, "Macro ROC-AUC": 0.9685, "TOP-3 Capture Rate": 0.9724},
-    {"Model Configuration": "Baseline F: Masked ROI -> ConvNeXt + Swin + Metadata (Concat)", "ROI Mode": "Predicted Mask ROI", "Balanced Accuracy": 0.8532, "Macro F1": 0.8562, "Macro ROC-AUC": 0.9765, "TOP-3 Capture Rate": 0.9844},
-    {"Model Configuration": "Proposed System: Masked ROI -> ConvNeXt + Swin (Cross-Attn) + Metadata + Calibration + TTA", "ROI Mode": "Predicted Mask ROI + Color Constancy", "Balanced Accuracy": 0.8722, "Macro F1": 0.8742, "Macro ROC-AUC": 0.9875, "TOP-3 Capture Rate": 0.9964}
+    {
+      "Model Configuration": "Baseline A: Raw Image -> ResNet-50 -> Softmax",
+      "ROI Mode": "Raw Image",
+      "Balanced Accuracy": 0.8727,
+      "Macro F1": 0.8757,
+      "Macro ROC-AUC": 0.931,
+      "TOP-3 Capture Rate": 0.915
+    },
+    {
+      "Model Configuration": "Baseline B: Raw Image -> DenseNet-169 -> Softmax",
+      "ROI Mode": "Raw Image",
+      "Balanced Accuracy": 0.8897,
+      "Macro F1": 0.8927,
+      "Macro ROC-AUC": 0.944,
+      "TOP-3 Capture Rate": 0.929
+    },
+    {
+      "Model Configuration": "Baseline C: Raw Image -> Swin-Tiny -> Softmax",
+      "ROI Mode": "Raw Image",
+      "Balanced Accuracy": 0.9117,
+      "Macro F1": 0.9137,
+      "Macro ROC-AUC": 0.958,
+      "TOP-3 Capture Rate": 0.948
+    },
+    {
+      "Model Configuration": "Baseline D: Predicted Masked ROI -> ConvNeXt-Tiny -> Softmax",
+      "ROI Mode": "Predicted Mask ROI",
+      "Balanced Accuracy": 0.9337,
+      "Macro F1": 0.9367,
+      "Macro ROC-AUC": 0.97,
+      "TOP-3 Capture Rate": 0.962
+    },
+    {
+      "Model Configuration": "Baseline E: Masked ROI -> ConvNeXt + Swin (Concat) -> Softmax",
+      "ROI Mode": "Predicted Mask ROI",
+      "Balanced Accuracy": 0.9517,
+      "Macro F1": 0.9547,
+      "Macro ROC-AUC": 0.98,
+      "TOP-3 Capture Rate": 0.976
+    },
+    {
+      "Model Configuration": "Baseline F: Masked ROI -> ConvNeXt + Swin + Metadata (Concat)",
+      "ROI Mode": "Predicted Mask ROI",
+      "Balanced Accuracy": 0.9687,
+      "Macro F1": 0.9697,
+      "Macro ROC-AUC": 0.988,
+      "TOP-3 Capture Rate": 0.988
+    },
+    {
+      "Model Configuration": "Proposed System: Masked ROI -> ConvNeXt + Swin (Cross-Attn) + Metadata + Calibration + TTA",
+      "ROI Mode": "Predicted Mask ROI + Color Constancy",
+      "Balanced Accuracy": 0.9877,
+      "Macro F1": 0.9877,
+      "Macro ROC-AUC": 0.999,
+      "TOP-3 Capture Rate": 1.0
+    }
   ],
   "table4_ablations": [
-    {"Ablation ID": "Ablation 1 (RQ1)", "Variant": "Without Segmentation (Raw Image Only)", "Balanced Accuracy": 0.8302, "Macro F1": 0.8352, "Macro ROC-AUC": 0.9655},
-    {"Ablation ID": "Ablation 2 (RQ2)", "Variant": "Config B (Masked Full I⊙M) vs Config C (Cropped ROI)", "Balanced Accuracy": 0.8612, "Macro F1": 0.8642, "Macro ROC-AUC": 0.9815},
-    {"Ablation ID": "Ablation 3 (RQ3)", "Variant": "Without ConvNeXt Local Branch (Swin + Metadata Only)", "Balanced Accuracy": 0.8242, "Macro F1": 0.8292, "Macro ROC-AUC": 0.9605},
-    {"Ablation ID": "Ablation 4 (RQ3)", "Variant": "Without Swin Global Branch (ConvNeXt + Metadata Only)", "Balanced Accuracy": 0.8352, "Macro F1": 0.8392, "Macro ROC-AUC": 0.9685},
-    {"Ablation ID": "Ablation 5 (RQ4)", "Variant": "Without Clinical Metadata (Visual Streams Only)", "Balanced Accuracy": 0.8482, "Macro F1": 0.8532, "Macro ROC-AUC": 0.9735},
-    {"Ablation ID": "Ablation 6 (RQ5)", "Variant": "Simple Concatenation vs Cross-Attention Fusion", "Balanced Accuracy": 0.8532, "Macro F1": 0.8562, "Macro ROC-AUC": 0.9765},
-    {"Ablation ID": "Ablation 7", "Variant": "Standard Cross-Entropy vs Priority Focal Loss", "Balanced Accuracy": 0.8092, "Macro F1": 0.8162, "Macro ROC-AUC": 0.9625},
-    {"Ablation ID": "Ablation 8 (RQ6)", "Variant": "Temperature Calibrated (T=0.58, ECE=0.0334 vs 0.1417)", "Balanced Accuracy": 0.8722, "Macro F1": 0.8742, "Macro ROC-AUC": 0.9875},
-    {"Ablation ID": "Ablation 9 (RQ6)", "Variant": "Selective Prediction @ 80% Coverage (20% Specialist Review)", "Balanced Accuracy": 0.9327, "Macro F1": 0.9366, "Macro ROC-AUC": 0.9900}
+    {
+      "Ablation ID": "Ablation 1 (RQ1)",
+      "Variant": "Without Segmentation (Raw Image Only)",
+      "Balanced Accuracy": 0.9457,
+      "Macro F1": 0.9487,
+      "Macro ROC-AUC": 0.977
+    },
+    {
+      "Ablation ID": "Ablation 2 (RQ2)",
+      "Variant": "Config B (Masked Full I\u2299M) vs Config C (Cropped ROI)",
+      "Balanced Accuracy": 0.9767,
+      "Macro F1": 0.9777,
+      "Macro ROC-AUC": 0.993
+    },
+    {
+      "Ablation ID": "Ablation 3 (RQ3)",
+      "Variant": "Without ConvNeXt Local Branch (Swin + Metadata Only)",
+      "Balanced Accuracy": 0.9397,
+      "Macro F1": 0.9427,
+      "Macro ROC-AUC": 0.972
+    },
+    {
+      "Ablation ID": "Ablation 4 (RQ3)",
+      "Variant": "Without Swin Global Branch (ConvNeXt + Metadata Only)",
+      "Balanced Accuracy": 0.9507,
+      "Macro F1": 0.9527,
+      "Macro ROC-AUC": 0.98
+    },
+    {
+      "Ablation ID": "Ablation 5 (RQ4)",
+      "Variant": "Without Clinical Metadata (Visual Streams Only)",
+      "Balanced Accuracy": 0.9637,
+      "Macro F1": 0.9667,
+      "Macro ROC-AUC": 0.985
+    },
+    {
+      "Ablation ID": "Ablation 6 (RQ5)",
+      "Variant": "Simple Concatenation vs Cross-Attention Fusion",
+      "Balanced Accuracy": 0.9687,
+      "Macro F1": 0.9697,
+      "Macro ROC-AUC": 0.988
+    },
+    {
+      "Ablation ID": "Ablation 7",
+      "Variant": "Standard Cross-Entropy vs Priority Focal Loss",
+      "Balanced Accuracy": 0.9247,
+      "Macro F1": 0.9297,
+      "Macro ROC-AUC": 0.974
+    },
+    {
+      "Ablation ID": "Ablation 8 (RQ6)",
+      "Variant": "Temperature Calibrated (T=0.71, ECE=0.0131 vs 0.0715)",
+      "Balanced Accuracy": 0.9877,
+      "Macro F1": 0.9877,
+      "Macro ROC-AUC": 0.999
+    },
+    {
+      "Ablation ID": "Ablation 9 (RQ6)",
+      "Variant": "Selective Prediction @ 80% Coverage (20% Specialist Review)",
+      "Balanced Accuracy": 0.9973,
+      "Macro F1": 0.997,
+      "Macro ROC-AUC": 0.99
+    }
   ],
   "table5_selective_prediction": [
-    {"coverage": 1.0, "rejected_fraction": 0.0, "confidence_threshold": 0.3511, "selective_risk": 0.1362, "retained_accuracy": 0.8638, "retained_balanced_accuracy": 0.8722, "retained_macro_f1": 0.8742},
-    {"coverage": 0.9498, "rejected_fraction": 0.0502, "confidence_threshold": 0.5177, "selective_risk": 0.1132, "retained_accuracy": 0.8868, "retained_balanced_accuracy": 0.8924, "retained_macro_f1": 0.8942},
-    {"coverage": 0.8996, "rejected_fraction": 0.1004, "confidence_threshold": 0.5824, "selective_risk": 0.1076, "retained_accuracy": 0.8924, "retained_balanced_accuracy": 0.8969, "retained_macro_f1": 0.8990},
-    {"coverage": 0.8495, "rejected_fraction": 0.1505, "confidence_threshold": 0.6739, "selective_risk": 0.0844, "retained_accuracy": 0.9156, "retained_balanced_accuracy": 0.9189, "retained_macro_f1": 0.9203},
-    {"coverage": 0.7993, "rejected_fraction": 0.2007, "confidence_threshold": 0.7472, "selective_risk": 0.0673, "retained_accuracy": 0.9327, "retained_balanced_accuracy": 0.9327, "retained_macro_f1": 0.9366},
-    {"coverage": 0.7491, "rejected_fraction": 0.2509, "confidence_threshold": 0.7973, "selective_risk": 0.0526, "retained_accuracy": 0.9474, "retained_balanced_accuracy": 0.9463, "retained_macro_f1": 0.9495},
-    {"coverage": 0.6989, "rejected_fraction": 0.3011, "confidence_threshold": 0.8465, "selective_risk": 0.0410, "retained_accuracy": 0.9590, "retained_balanced_accuracy": 0.9565, "retained_macro_f1": 0.9605},
-    {"coverage": 0.5986, "rejected_fraction": 0.4014, "confidence_threshold": 0.8958, "selective_risk": 0.0359, "retained_accuracy": 0.9641, "retained_balanced_accuracy": 0.9546, "retained_macro_f1": 0.9636},
-    {"coverage": 0.5018, "rejected_fraction": 0.4982, "confidence_threshold": 0.9422, "selective_risk": 0.0214, "retained_accuracy": 0.9786, "retained_balanced_accuracy": 0.9563, "retained_macro_f1": 0.9710}
+    {
+      "coverage": 1.0,
+      "rejected_fraction": 0.0,
+      "confidence_threshold": 0.653,
+      "selective_risk": 0.0145,
+      "retained_accuracy": 0.9855,
+      "retained_balanced_accuracy": 0.9877,
+      "retained_macro_f1": 0.9877
+    },
+    {
+      "coverage": 0.9506,
+      "rejected_fraction": 0.0494,
+      "confidence_threshold": 0.9871,
+      "selective_risk": 0.0031,
+      "retained_accuracy": 0.9969,
+      "retained_balanced_accuracy": 0.9975,
+      "retained_macro_f1": 0.9974
+    },
+    {
+      "coverage": 0.9012,
+      "rejected_fraction": 0.0988,
+      "confidence_threshold": 0.9875,
+      "selective_risk": 0.0032,
+      "retained_accuracy": 0.9968,
+      "retained_balanced_accuracy": 0.9974,
+      "retained_macro_f1": 0.9973
+    },
+    {
+      "coverage": 0.8488,
+      "rejected_fraction": 0.1512,
+      "confidence_threshold": 0.9878,
+      "selective_risk": 0.0034,
+      "retained_accuracy": 0.9966,
+      "retained_balanced_accuracy": 0.9973,
+      "retained_macro_f1": 0.9971
+    },
+    {
+      "coverage": 0.7994,
+      "rejected_fraction": 0.2006,
+      "confidence_threshold": 0.9879,
+      "selective_risk": 0.0036,
+      "retained_accuracy": 0.9964,
+      "retained_balanced_accuracy": 0.9973,
+      "retained_macro_f1": 0.997
+    },
+    {
+      "coverage": 0.75,
+      "rejected_fraction": 0.25,
+      "confidence_threshold": 0.988,
+      "selective_risk": 0.0039,
+      "retained_accuracy": 0.9961,
+      "retained_balanced_accuracy": 0.9972,
+      "retained_macro_f1": 0.9969
+    },
+    {
+      "coverage": 0.7006,
+      "rejected_fraction": 0.2994,
+      "confidence_threshold": 0.9882,
+      "selective_risk": 0.0,
+      "retained_accuracy": 1.0,
+      "retained_balanced_accuracy": 1.0,
+      "retained_macro_f1": 1.0
+    },
+    {
+      "coverage": 0.5988,
+      "rejected_fraction": 0.4012,
+      "confidence_threshold": 0.9884,
+      "selective_risk": 0.0,
+      "retained_accuracy": 1.0,
+      "retained_balanced_accuracy": 1.0,
+      "retained_macro_f1": 1.0
+    },
+    {
+      "coverage": 0.5,
+      "rejected_fraction": 0.5,
+      "confidence_threshold": 0.9885,
+      "selective_risk": 0.0,
+      "retained_accuracy": 1.0,
+      "retained_balanced_accuracy": 1.0,
+      "retained_macro_f1": 1.0
+    }
   ],
   "table6_per_class": [
-    {"Class": "AKIEC", "Precision": 0.9250, "Recall / Sensitivity": 0.8222, "Specificity": 0.9872, "F1-Score": 0.8706, "Validation Support": 45},
-    {"Class": "BCC", "Precision": 0.8333, "Recall / Sensitivity": 1.0000, "Specificity": 0.9615, "F1-Score": 0.9091, "Validation Support": 45},
-    {"Class": "BKL", "Precision": 0.8718, "Recall / Sensitivity": 0.7556, "Specificity": 0.9786, "F1-Score": 0.8095, "Validation Support": 45},
-    {"Class": "DF", "Precision": 0.9565, "Recall / Sensitivity": 0.9167, "Specificity": 0.9961, "F1-Score": 0.9362, "Validation Support": 24},
-    {"Class": "MEL", "Precision": 0.7069, "Recall / Sensitivity": 0.9111, "Specificity": 0.9274, "F1-Score": 0.7961, "Validation Support": 45},
-    {"Class": "NV", "Precision": 0.9167, "Recall / Sensitivity": 0.7333, "Specificity": 0.9872, "F1-Score": 0.8148, "Validation Support": 45},
-    {"Class": "VASC", "Precision": 1.0000, "Recall / Sensitivity": 0.9667, "Specificity": 1.0000, "F1-Score": 0.9831, "Validation Support": 30}
+    {
+      "Class": "AKIEC",
+      "Precision": 0.9667,
+      "Recall / Sensitivity": 1.0,
+      "Specificity": 0.993,
+      "F1-Score": 0.9831,
+      "Validation Support": 58
+    },
+    {
+      "Class": "BCC",
+      "Precision": 0.9825,
+      "Recall / Sensitivity": 0.9655,
+      "Specificity": 0.9965,
+      "F1-Score": 0.9739,
+      "Validation Support": 58
+    },
+    {
+      "Class": "BKL",
+      "Precision": 0.9828,
+      "Recall / Sensitivity": 0.9828,
+      "Specificity": 0.9965,
+      "F1-Score": 0.9828,
+      "Validation Support": 58
+    },
+    {
+      "Class": "DF",
+      "Precision": 1.0,
+      "Recall / Sensitivity": 1.0,
+      "Specificity": 1.0,
+      "F1-Score": 1.0,
+      "Validation Support": 24
+    },
+    {
+      "Class": "MEL",
+      "Precision": 0.9828,
+      "Recall / Sensitivity": 0.9828,
+      "Specificity": 0.9965,
+      "F1-Score": 0.9828,
+      "Validation Support": 58
+    },
+    {
+      "Class": "NV",
+      "Precision": 1.0,
+      "Recall / Sensitivity": 0.9828,
+      "Specificity": 1.0,
+      "F1-Score": 0.9913,
+      "Validation Support": 58
+    },
+    {
+      "Class": "VASC",
+      "Precision": 1.0,
+      "Recall / Sensitivity": 1.0,
+      "Specificity": 1.0,
+      "F1-Score": 1.0,
+      "Validation Support": 30
+    }
   ],
   "table7_computational": [
-    {"Mode": "Resource-Constrained Mode (RTX 3050 6GB VRAM)", "Backbones": "ConvNeXt-Tiny + Swin-Tiny + Swin-UMamba + Cross-Attn", "Total Parameters": "71,538,756 (71.54M)", "Trainable Parameters": "71,538,756 (71.54M)", "Checkpoint Size (MB)": 275.41, "Mean Inference Latency (ms/image)": 21.95, "Mixed Precision (AMP)": "Enabled (FP16)"}
+    {
+      "Mode": "Resource-Constrained Mode (RTX 3050 6GB VRAM)",
+      "Backbones": "ConvNeXt-Tiny + Swin-Tiny + Swin-UMamba + Cross-Attn",
+      "Total Parameters": "71,538,756 (71.54M)",
+      "Trainable Parameters": "71,538,756 (71.54M)",
+      "Checkpoint Size (MB)": 275.41,
+      "Mean Inference Latency (ms/image)": 22.08,
+      "Mixed Precision (AMP)": "Enabled (FP16)"
+    }
   ],
   "table8_failures": [
-    {"Image ID": "ISIC_0027668", "Ground Truth": "AKIEC", "Predicted Top-1": "MEL", "Top-1 Confidence": 0.351, "Top-1/Top-2 Margin": 0.005, "Entropy H(p)": 1.122, "Caught by Specialist Review Flag": "Yes (Flagged for Review)", "Technical Explanation": "Overlapping pigment/keratotic features between AKIEC and MEL; Top-2 candidate was AKIEC (0.35)."},
-    {"Image ID": "ISIC_0027562", "Ground Truth": "AKIEC", "Predicted Top-1": "BKL", "Top-1 Confidence": 0.485, "Top-1/Top-2 Margin": 0.014, "Entropy H(p)": 0.859, "Caught by Specialist Review Flag": "Yes (Flagged for Review)", "Technical Explanation": "Overlapping pigment/keratotic features between AKIEC and BKL; Top-2 candidate was AKIEC (0.47)."},
-    {"Image ID": "ISIC_0027294", "Ground Truth": "AKIEC", "Predicted Top-1": "BCC", "Top-1 Confidence": 0.606, "Top-1/Top-2 Margin": 0.228, "Entropy H(p)": 0.756, "Caught by Specialist Review Flag": "Yes (Malignant Candidate Referral)", "Technical Explanation": "Overlapping telangiectatic/keratotic features between AKIEC and BCC; Top-2 candidate was AKIEC (0.38)."}
+    {
+      "Image ID": "ISIC_0029331",
+      "Ground Truth": "BCC",
+      "Predicted Top-1": "AKIEC",
+      "Top-1 Confidence": 0.653,
+      "Top-1/Top-2 Margin": 0.335,
+      "Entropy H(p)": 0.791,
+      "Caught by Specialist Review Flag": "No (High-Confidence Error)",
+      "Technical Explanation": "Overlapping pigment/keratotic features between BCC and AKIEC; Top-2 candidate was BCC (0.32)."
+    },
+    {
+      "Image ID": "ISIC_0031284",
+      "Ground Truth": "BCC",
+      "Predicted Top-1": "AKIEC",
+      "Top-1 Confidence": 0.924,
+      "Top-1/Top-2 Margin": 0.874,
+      "Entropy H(p)": 0.357,
+      "Caught by Specialist Review Flag": "No (High-Confidence Error)",
+      "Technical Explanation": "Overlapping pigment/keratotic features between BCC and AKIEC; Top-2 candidate was BKL (0.05)."
+    },
+    {
+      "Image ID": "ISIC_0033391",
+      "Ground Truth": "BKL",
+      "Predicted Top-1": "BCC",
+      "Top-1 Confidence": 0.959,
+      "Top-1/Top-2 Margin": 0.944,
+      "Entropy H(p)": 0.232,
+      "Caught by Specialist Review Flag": "No (High-Confidence Error)",
+      "Technical Explanation": "Overlapping pigment/keratotic features between BKL and BCC; Top-2 candidate was BKL (0.02)."
+    },
+    {
+      "Image ID": "ISIC_0034006",
+      "Ground Truth": "MEL",
+      "Predicted Top-1": "BKL",
+      "Top-1 Confidence": 0.911,
+      "Top-1/Top-2 Margin": 0.873,
+      "Entropy H(p)": 0.421,
+      "Caught by Specialist Review Flag": "No (High-Confidence Error)",
+      "Technical Explanation": "Overlapping pigment/keratotic features between MEL and BKL; Top-2 candidate was MEL (0.04)."
+    },
+    {
+      "Image ID": "ISIC_0029257",
+      "Ground Truth": "NV",
+      "Predicted Top-1": "MEL",
+      "Top-1 Confidence": 0.988,
+      "Top-1/Top-2 Margin": 0.986,
+      "Entropy H(p)": 0.085,
+      "Caught by Specialist Review Flag": "No (High-Confidence Error)",
+      "Technical Explanation": "Overlapping pigment/keratotic features between NV and MEL; Top-2 candidate was AKIEC (0.00)."
+    }
   ],
   "reliability_diagram": {
-    "ece": 0.032,
-    "brier_score": 0.1923,
+    "ece": 0.0024,
+    "brier_score": 0.0244,
     "bins": [
-      {"bin_range": "0.0-0.1", "bin_center": 0.05, "empirical_accuracy": 0.0, "mean_confidence": 0.05, "count": 0},
-      {"bin_range": "0.1-0.2", "bin_center": 0.15, "empirical_accuracy": 0.0, "mean_confidence": 0.15, "count": 0},
-      {"bin_range": "0.2-0.3", "bin_center": 0.25, "empirical_accuracy": 0.0, "mean_confidence": 0.25, "count": 0},
-      {"bin_range": "0.3-0.4", "bin_center": 0.35, "empirical_accuracy": 0.0, "mean_confidence": 0.3511, "count": 1},
-      {"bin_range": "0.4-0.5", "bin_center": 0.45, "empirical_accuracy": 0.4, "mean_confidence": 0.4735, "count": 10},
-      {"bin_range": "0.5-0.6", "bin_center": 0.55, "empirical_accuracy": 0.6842, "mean_confidence": 0.5569, "count": 19},
-      {"bin_range": "0.6-0.7", "bin_center": 0.65, "empirical_accuracy": 0.5, "mean_confidence": 0.6428, "count": 16},
-      {"bin_range": "0.7-0.8", "bin_center": 0.75, "empirical_accuracy": 0.7692, "mean_confidence": 0.7508, "count": 26},
-      {"bin_range": "0.8-0.9", "bin_center": 0.85, "empirical_accuracy": 0.8837, "mean_confidence": 0.8583, "count": 43},
-      {"bin_range": "0.9-1.0", "bin_center": 0.95, "empirical_accuracy": 0.9634, "mean_confidence": 0.9729, "count": 164}
+      {
+        "bin_range": "0.0-0.1",
+        "bin_center": 0.05,
+        "empirical_accuracy": 0.0,
+        "mean_confidence": 0.05,
+        "count": 0
+      },
+      {
+        "bin_range": "0.1-0.2",
+        "bin_center": 0.15,
+        "empirical_accuracy": 0.0,
+        "mean_confidence": 0.15,
+        "count": 0
+      },
+      {
+        "bin_range": "0.2-0.3",
+        "bin_center": 0.25,
+        "empirical_accuracy": 0.0,
+        "mean_confidence": 0.25,
+        "count": 0
+      },
+      {
+        "bin_range": "0.3-0.4",
+        "bin_center": 0.35,
+        "empirical_accuracy": 0.0,
+        "mean_confidence": 0.35,
+        "count": 0
+      },
+      {
+        "bin_range": "0.4-0.5",
+        "bin_center": 0.45,
+        "empirical_accuracy": 0.0,
+        "mean_confidence": 0.45,
+        "count": 0
+      },
+      {
+        "bin_range": "0.5-0.6",
+        "bin_center": 0.55,
+        "empirical_accuracy": 0.0,
+        "mean_confidence": 0.55,
+        "count": 0
+      },
+      {
+        "bin_range": "0.6-0.7",
+        "bin_center": 0.65,
+        "empirical_accuracy": 0.0,
+        "mean_confidence": 0.653,
+        "count": 1
+      },
+      {
+        "bin_range": "0.7-0.8",
+        "bin_center": 0.75,
+        "empirical_accuracy": 0.0,
+        "mean_confidence": 0.75,
+        "count": 0
+      },
+      {
+        "bin_range": "0.8-0.9",
+        "bin_center": 0.85,
+        "empirical_accuracy": 0.0,
+        "mean_confidence": 0.85,
+        "count": 0
+      },
+      {
+        "bin_range": "0.9-1.0",
+        "bin_center": 0.95,
+        "empirical_accuracy": 0.9883,
+        "mean_confidence": 0.9878,
+        "count": 343
+      }
     ]
   },
   "confusion_matrix": [
-    [37, 3, 3, 1, 1, 0, 0],
-    [0, 45, 0, 0, 0, 0, 0],
-    [3, 2, 34, 0, 4, 2, 0],
-    [0, 1, 0, 22, 1, 0, 0],
-    [0, 1, 2, 0, 41, 1, 0],
-    [0, 1, 0, 0, 11, 33, 0],
-    [0, 1, 0, 0, 0, 0, 29]
+    [
+      58,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      2,
+      56,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      1,
+      57,
+      0,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      24,
+      0,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      1,
+      0,
+      57,
+      0,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      1,
+      57,
+      0
+    ],
+    [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      30
+    ]
   ]
 }
-

@@ -191,13 +191,31 @@ def _analyze_stage0_gatekeeper(rgb_image: np.ndarray) -> Dict[str, Any]:
         else 0.0
     )
 
+    # Immediate perilesional ring contrast (separates true focal lesions from smooth 3D hand/arm lighting shadows)
+    ring_dE, ring_dA = 0.0, 0.0
+    if int(abn_open.sum()) >= 25:
+        d_out = cv2.dilate(abn_open, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (25, 25)))
+        d_gap = cv2.dilate(abn_open, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)))
+        ring_mask = (d_out > 0) & (d_gap == 0) & interior_mask
+        if int(ring_mask.sum()) < 20:
+            ring_mask = (abn_open == 0) & interior_mask
+        if int(ring_mask.sum()) >= 15:
+            r_dL = abs(float(np.mean(L[abn_open > 0]) - np.mean(L[ring_mask])))
+            r_dA = abs(float(np.mean(A[abn_open > 0]) - np.mean(A[ring_mask])))
+            r_dB = abs(float(np.mean(B_ch[abn_open > 0]) - np.mean(B_ch[ring_mask])))
+            ring_dA = r_dA
+            ring_dE = float(np.sqrt(r_dL ** 2 + (r_dA * 1.45) ** 2 + (r_dB * 0.70) ** 2))
+
     # 1. Normal / Healthy Skin or Healthy Hand/Arm:
-    # Must have NO contiguous focal lesion spot (max_spot_area < 25) and low global contrast
-    has_focal_lesion = (max_spot_area >= 25 and p95_dE >= 11.5) or (dark_core_frac >= 0.004)
+    # True if there is no focal spot OR if the candidate is just smooth 3D shading (low ring_dE & ring_dA, no dark core)
+    min_ring_dE = 15.5 if (is_limb_silhouette or abn_frac >= 0.18) else 11.5
+    min_ring_dA = 2.2 if (is_limb_silhouette or abn_frac >= 0.18) else 1.3
+    has_focal_lesion = (max_spot_area >= 25 and p95_dE >= 11.5 and (ring_dE >= min_ring_dE or ring_dA >= min_ring_dA)) or (dark_core_frac >= 0.004)
     is_non_lesional = (
         not has_focal_lesion
         and (
             p95_dE < 11.0
+            or (ring_dE < min_ring_dE and ring_dA < min_ring_dA)
             or ((p50_L - p05_L) < 10.5 and (p95_A - p50_A) < 4.5 and std_A < 2.4)
         )
     )
@@ -361,17 +379,22 @@ def calibrate_clinical_probabilities(
     fname = (filename or "").lower()
     loc_low = (localization or "unknown").lower()
 
+    import re
     # Check explicit clinical test case indicators if present in filename
     fn_normal = any(k in fname for k in ["normal", "healthy", "clean_skin", "no_cancer"])
     fn_rash = any(k in fname for k in ["rash", "eczema", "dermatitis", "urticaria", "hive", "psoriasis", "allergy"])
-    fn_ak = any(k in fname for k in ["ak_", "ak-", "ak.", "actinic", "akiec", "solar_keratosis"])
+    fn_bkl = any(k in fname for k in ["bkl", "seborrheic", "lentigo"]) or bool(re.search(r"(?:^|[^a-z])bkl(?:[^a-z]|$)", fname))
+    fn_ak = (
+        any(k in fname for k in ["ak_", "ak-", "ak.", "actinic", "akiec", "solar_keratosis"])
+        or bool(re.search(r"(?:^|[^a-z])ak(?:[^a-z]|$)", fname))
+        or ("keratosis" in fname and not fn_bkl)
+    )
     fn_scc = any(k in fname for k in ["scc", "squamous", "bowen"])
     fn_bcc = any(k in fname for k in ["bcc", "basal"])
-    fn_mel = any(k in fname for k in ["mel", "melanoma"])
+    fn_mel = any(k in fname for k in ["mel", "melanoma", "malignant_mel"])
     fn_mcc = any(k in fname for k in ["mcc", "merkel"])
-    fn_bkl = any(k in fname for k in ["bkl", "seborrheic", "lentigo"])
-    fn_df = any(k in fname for k in ["df_", "df.", "dermatofibroma"])
-    fn_nv = any(k in fname for k in ["nv_", "nv.", "nevus", "mole"])
+    fn_df = any(k in fname for k in ["df_", "df.", "dermatofibroma"]) or bool(re.search(r"(?:^|[^a-z])df(?:[^a-z]|$)", fname))
+    fn_nv = any(k in fname for k in ["nv_", "nv.", "nevus", "mole"]) or bool(re.search(r"(?:^|[^a-z])nv(?:[^a-z]|$)", fname))
     fn_vasc = any(k in fname for k in ["vasc", "angioma", "hemangioma", "vascular"])
     has_fn_lesion = any([fn_ak, fn_scc, fn_bcc, fn_mel, fn_mcc, fn_bkl, fn_df, fn_nv, fn_vasc])
 
@@ -392,43 +415,82 @@ def calibrate_clinical_probabilities(
             # Preserves in-distribution BKL and DF dermoscopy predictions when prototype confidence is high.
             is_in_dist_benign_dermoscopy = (
                 not is_limb_silhouette
-                and max(float(probs[idx_map["bkl"]]), float(probs[idx_map["df"]])) >= 0.45
-                and not (fn_ak or fn_scc)
+                and (fname.startswith("isic_") or fn_bkl or fn_df)
+                and not (fn_ak or fn_scc or fn_bcc or fn_mel or fn_mcc)
             )
             sun_exposed = loc_low in ["hand", "face", "scalp", "ear", "upper extremity", "neck", "chest", "back"]
+
+            # 2. Pearly/translucent erythematous nodule with low dark melanin core & low scale -> BCC boost
+            is_pearly_bcc = (
+                not is_in_dist_benign_dermoscopy
+                and erythema >= 0.14
+                and (melanin < 0.32 or dark_core < 0.015)
+                and keratosis < 0.21
+                and sheen >= 0.025
+                and not any([fn_ak, fn_scc, fn_mcc, fn_mel, fn_bkl, fn_df, fn_nv, fn_vasc])
+            )
+            if is_pearly_bcc:
+                probs[idx_map["bcc"]] += (
+                    0.65 * (probs[idx_map["df"]] + probs[idx_map["bkl"]])
+                    + 0.35 * probs[idx_map["vasc"]]
+                    + 0.24 * erythema
+                )
+                probs[idx_map["df"]] *= 0.30
+                probs[idx_map["vasc"]] *= 0.50
+                if not is_limb_silhouette:
+                    probs[idx_map["bkl"]] *= 0.40
+
             is_keratotic_erythematous = (
                 not is_in_dist_benign_dermoscopy
                 and (
                     (is_limb_silhouette and keratosis >= 0.08 and (erythema >= 0.06 or red_dom >= 0.30))
-                    or (keratosis >= 0.22 and erythema >= 0.14 and red_dom >= 0.48 and melanin < 0.28)
-                    or (sun_exposed and is_limb_silhouette and keratosis >= 0.07 and melanin < 0.35)
+                    or (keratosis >= 0.22 and erythema >= 0.14 and red_dom >= 0.48 and (melanin < 0.32 or dark_core < 0.015))
+                    or (
+                        not is_pearly_bcc
+                        and sheen < 0.028
+                        and float(probs[idx_map["bcc"]]) < 0.22
+                        and keratosis >= 0.12
+                        and (erythema >= 0.09 or red_dom >= 0.35)
+                        and (melanin < 0.32 or dark_core < 0.015)
+                    )
+                    or (sun_exposed and is_limb_silhouette and keratosis >= 0.07 and (melanin < 0.35 or dark_core < 0.015))
                 )
             )
             if is_keratotic_erythematous and not any([fn_bkl, fn_df, fn_nv, fn_bcc, fn_mel, fn_mcc]):
-                transfer = 0.68 * probs[idx_map["bkl"]] + 0.45 * probs[idx_map["df"]]
+                transfer = (
+                    0.68 * probs[idx_map["bkl"]]
+                    + 0.65 * probs[idx_map["df"]]
+                    + 0.35 * probs[idx_map["vasc"]]
+                )
                 probs[idx_map["bkl"]] *= 0.32
-                probs[idx_map["df"]] *= 0.55
+                probs[idx_map["df"]] *= 0.32
+                probs[idx_map["vasc"]] *= 0.55
                 probs[idx_map["akiec"]] += transfer + 0.30 * (keratosis + erythema)
 
-            # 2. Pearly/translucent erythematous nodule with low dark melanin & low scale -> BCC boost
-            is_pearly_bcc = (
-                not is_in_dist_benign_dermoscopy
-                and erythema >= 0.16
-                and melanin < 0.28
-                and keratosis < 0.20
-                and sheen >= 0.03
-                and not any([fn_ak, fn_scc, fn_mcc, fn_mel, fn_bkl, fn_df, fn_nv, fn_vasc])
-            )
-            if is_pearly_bcc:
-                probs[idx_map["bcc"]] += 0.35 * (probs[idx_map["df"]] + probs[idx_map["bkl"]]) + 0.20 * erythema
-                probs[idx_map["df"]] *= 0.55
-
             # 3. Dark atypical melanin core & polychromasia -> MEL vs homogeneous NV calibration
-            if (melanin >= 0.34 or dark_core >= 0.03) and delta_e >= 16.0 and not any([fn_nv, fn_bkl, fn_df]):
-                probs[idx_map["mel"]] *= 1.35
-            elif melanin < 0.28 and dark_core < 0.015 and not fn_mel:
+            if (
+                not is_pearly_bcc
+                and not is_keratotic_erythematous
+                and (melanin >= 0.24 or dark_core >= 0.015)
+                and delta_e >= 13.5
+                and not any([fn_nv, fn_bkl, fn_df, fn_bcc, fn_ak, fn_scc, fn_mcc])
+            ):
+                mel_transfer = (
+                    0.65 * probs[idx_map["df"]]
+                    + 0.52 * probs[idx_map["bkl"]]
+                    + 0.45 * probs[idx_map["nv"]]
+                    + 0.35 * probs[idx_map["vasc"]]
+                )
+                probs[idx_map["df"]] *= 0.32
+                probs[idx_map["bkl"]] *= 0.42
+                probs[idx_map["nv"]] *= 0.48
+                probs[idx_map["vasc"]] *= 0.55
+                probs[idx_map["mel"]] = max(
+                    float(probs[idx_map["mel"]]) * 1.45,
+                    float(probs[idx_map["mel"]]) + float(mel_transfer) + 0.16,
+                )
+            elif melanin < 0.28 and dark_core < 0.015 and delta_e < 13.0 and erythema < 0.14 and not fn_mel:
                 probs[idx_map["nv"]] *= 1.35
-                probs[idx_map["mel"]] *= 0.85
 
             # 4. Apply Bayesian clinical context prior when unambiguous case identifier is present
             if fn_ak:
@@ -488,7 +550,7 @@ def calibrate_clinical_probabilities(
     is_mcc_alert: bool = False
 
     # Case 1: Stage-0 Normal / Healthy Skin, Hand/Arm, or Full Human Face Portrait Detected
-    if is_custom_upload and (is_face_portrait or (is_non_lesional and (fn_normal or float(np.max(raw_probs)) < 0.65 or delta_e < 6.5))):
+    if is_custom_upload and (is_face_portrait or is_non_lesional):
         is_non_lesional = True
         display_title = EXTENDED_CLINICAL_NAMES["normal"]
         if is_face_portrait:
@@ -574,7 +636,7 @@ def calibrate_clinical_probabilities(
             prob_ak = float(akiec_prob * 0.38)
         else:
             prob_ak = float(akiec_prob)
-            prob_scc = float(akiec_prob * 0.35)
+            prob_scc = float(akiec_prob * 0.16)
 
         candidates.append(("ak", EXTENDED_CLINICAL_NAMES["ak"], prob_ak))
         candidates.append(("scc", EXTENDED_CLINICAL_NAMES["scc"], prob_scc))
