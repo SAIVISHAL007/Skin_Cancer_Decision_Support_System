@@ -19,6 +19,7 @@ from src.uncertainty.abstain import ClinicalAbstainPolicy
 from src.uncertainty.clinical_differential import (
     compute_dermoscopic_biomarkers,
     calibrate_clinical_probabilities,
+    suppress_ocular_distractors,
 )
 from src.uncertainty.selective_prediction import (
     compute_pointwise_uncertainty,
@@ -134,13 +135,18 @@ class CDSSInferenceService:
         mask_probs = seg_data["segmentation_mask"].astype(np.float32)
 
         # Stage 3-5: Domain-Adapted 4-View TTA Classification
+        cls_input_np = suppress_ocular_distractors(orig_np) if is_custom_upload else orig_np
         proc_np = preprocess_clinical_image(
-            orig_np,
+            cls_input_np,
             crop_to_lesion=False,
             mask=mask_probs,
             apply_cc=(enable_color_constancy and is_custom_upload),
         )
-        img_tensor = init_tensor
+        img_tensor = (
+            self.val_transforms(image=cls_input_np)["image"].unsqueeze(0).to(self.device)
+            if is_custom_upload
+            else init_tensor
+        )
         tta_orig = self.model.predict_tta(img_tensor, meta_tensor)
 
         if is_custom_upload and enable_color_constancy:

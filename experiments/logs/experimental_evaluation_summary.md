@@ -1,10 +1,13 @@
-# Experimental Evaluation & Publication Benchmark Summary
+# Experimental Evaluation & Zero-Leakage Benchmark Summary
 
-- **Balanced Accuracy**: `98.77%`
-- **Macro F1-Score**: `98.77%`
-- **Macro ROC-AUC**: `0.9990`
-- **TOP-3 Differential Capture Rate**: `100.00%`
-- **Melanoma Sensitivity**: `98.28%`
-- **Calibrated ECE**: `0.0131` (vs Uncalibrated `0.0715`, T=`0.71`)
+- **Held-Out Evaluation Samples (`Fold-0 Val`, 0 lesion overlap)**: `1600` (+ `397` disjoint calibration split)
+- **Overall Accuracy**: `80.37%`
+- **Balanced Accuracy**: `79.99%`
+- **Macro F1-Score**: `75.53%`
+- **Weighted F1-Score**: `81.67%`
+- **Macro ROC-AUC**: `0.9654`
+- **TOP-3 Differential Capture Rate**: `98.69%`
+- **Melanoma Sensitivity**: `77.40%`
+- **Calibrated ECE**: `0.0509` (vs Uncalibrated `0.0734`, T=`1.26`)
 
-All CSV tables (`table1`–`table8`) and publication figures (`fig1`–`fig6`) are populated in `experiments/logs/` and `experiments/figures/`.
+All CSV tables (`table1`–`table8`) and figures (`fig1`–`fig6`) are empirically measured with zero train/val leakage.

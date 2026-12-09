@@ -68,6 +68,7 @@ def get_train_transforms(
 ) -> A.Compose:
     """Returns training augmentation pipeline with domain-generalization transforms."""
     return A.Compose([
+        A.RandomResizedCrop(height=img_size[0], width=img_size[1], scale=(0.68, 1.0), ratio=(0.85, 1.15), p=0.65),
         A.Resize(height=img_size[0], width=img_size[1]),
         A.HorizontalFlip(p=0.5),
         A.VerticalFlip(p=0.5),
@@ -77,7 +78,8 @@ def get_train_transforms(
             A.ColorJitter(brightness=0.25, contrast=0.25, saturation=0.25, hue=0.08, p=1.0),
             A.RandomBrightnessContrast(brightness_limit=0.25, contrast_limit=0.25, p=1.0),
             A.CLAHE(clip_limit=2.0, tile_grid_size=(8, 8), p=1.0),
-        ], p=0.6),
+        ], p=0.65),
+        A.GaussianBlur(blur_limit=(3, 5), p=0.20),
         A.CoarseDropout(max_holes=6, max_height=16, max_width=16, p=0.25),
         A.Normalize(mean=mean, std=std),
         ToTensorV2(),

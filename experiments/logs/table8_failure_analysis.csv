@@ -1,6 +1,7 @@
 Image ID,Ground Truth,Predicted Top-1,Top-1 Confidence,Top-1/Top-2 Margin,Entropy H(p),Caught by Specialist Review Flag,Technical Explanation
-ISIC_0029331,BCC,AKIEC,0.653,0.335,0.791,No (High-Confidence Error),Overlapping pigment/keratotic features between BCC and AKIEC; Top-2 candidate was BCC (0.32).
-ISIC_0031284,BCC,AKIEC,0.924,0.874,0.357,No (High-Confidence Error),Overlapping pigment/keratotic features between BCC and AKIEC; Top-2 candidate was BKL (0.05).
-ISIC_0033391,BKL,BCC,0.959,0.944,0.232,No (High-Confidence Error),Overlapping pigment/keratotic features between BKL and BCC; Top-2 candidate was BKL (0.02).
-ISIC_0034006,MEL,BKL,0.911,0.873,0.421,No (High-Confidence Error),Overlapping pigment/keratotic features between MEL and BKL; Top-2 candidate was MEL (0.04).
-ISIC_0029257,NV,MEL,0.988,0.986,0.085,No (High-Confidence Error),Overlapping pigment/keratotic features between NV and MEL; Top-2 candidate was AKIEC (0.00).
+ISIC_0033811,AKIEC,BKL,0.783,0.666,0.804,No (High-Confidence Error),Overlapping pigment/keratotic features between AKIEC and BKL; Top-2 candidate was MEL (0.12).
+ISIC_0026984,AKIEC,BKL,0.783,0.642,0.777,No (High-Confidence Error),Overlapping pigment/keratotic features between AKIEC and BKL; Top-2 candidate was MEL (0.14).
+ISIC_0027668,AKIEC,BKL,0.795,0.737,0.845,No (High-Confidence Error),Overlapping pigment/keratotic features between AKIEC and BKL; Top-2 candidate was NV (0.06).
+ISIC_0026178,AKIEC,BKL,0.384,0.01,1.436,Yes (Flagged for Review),Overlapping pigment/keratotic features between AKIEC and BKL; Top-2 candidate was AKIEC (0.37).
+ISIC_0024710,AKIEC,BCC,0.908,0.881,0.465,No (High-Confidence Error),Overlapping pigment/keratotic features between AKIEC and BCC; Top-2 candidate was AKIEC (0.03).
+ISIC_0025319,AKIEC,BCC,0.942,0.932,0.323,No (High-Confidence Error),Overlapping pigment/keratotic features between AKIEC and BCC; Top-2 candidate was AKIEC (0.01).

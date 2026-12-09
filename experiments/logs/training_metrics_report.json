@@ -1,117 +1,117 @@
 {
-  "balanced_accuracy": 0.9876847290640394,
-  "macro_f1": 0.9876836400201837,
-  "weighted_f1": 0.9854638309540538,
-  "macro_roc_auc": 0.9990096110785766,
-  "melanoma_sensitivity": 0.9827586206896551,
-  "melanoma_specificity": 0.9965034965034965,
+  "balanced_accuracy": 0.7999255826051689,
+  "macro_f1": 0.7552856487138605,
+  "weighted_f1": 0.816705741353627,
+  "macro_roc_auc": 0.9653699307754832,
+  "melanoma_sensitivity": 0.7740112994350282,
+  "melanoma_specificity": 0.8889669711876318,
   "per_class": {
     "akiec": {
-      "sensitivity": 1.0,
-      "specificity": 0.993006993006993,
-      "precision": 0.9666666666666667,
-      "support": 58
+      "sensitivity": 0.6964285714285714,
+      "specificity": 0.9851036269430051,
+      "precision": 0.6290322580645161,
+      "support": 56
     },
     "bcc": {
-      "sensitivity": 0.9655172413793104,
-      "specificity": 0.9965034965034965,
-      "precision": 0.9824561403508771,
-      "support": 58
+      "sensitivity": 0.8941176470588236,
+      "specificity": 0.9755775577557756,
+      "precision": 0.672566371681416,
+      "support": 85
     },
     "bkl": {
-      "sensitivity": 0.9827586206896551,
-      "specificity": 0.9965034965034965,
-      "precision": 0.9827586206896551,
-      "support": 58
+      "sensitivity": 0.6853932584269663,
+      "specificity": 0.960618846694796,
+      "precision": 0.6853932584269663,
+      "support": 178
     },
     "df": {
-      "sensitivity": 1.0,
-      "specificity": 1.0,
-      "precision": 1.0,
-      "support": 24
+      "sensitivity": 0.85,
+      "specificity": 0.9962025316455696,
+      "precision": 0.7391304347826086,
+      "support": 20
     },
     "mel": {
-      "sensitivity": 0.9827586206896551,
-      "specificity": 0.9965034965034965,
-      "precision": 0.9827586206896551,
-      "support": 58
+      "sensitivity": 0.7740112994350282,
+      "specificity": 0.8889669711876318,
+      "precision": 0.46440677966101696,
+      "support": 177
     },
     "nv": {
-      "sensitivity": 0.9827586206896551,
-      "specificity": 1.0,
-      "precision": 1.0,
-      "support": 58
+      "sensitivity": 0.8245283018867925,
+      "specificity": 0.9388888888888889,
+      "precision": 0.9636163175303197,
+      "support": 1060
     },
     "vasc": {
-      "sensitivity": 1.0,
-      "specificity": 1.0,
-      "precision": 1.0,
-      "support": 30
+      "sensitivity": 0.875,
+      "specificity": 0.9993654822335025,
+      "precision": 0.9545454545454546,
+      "support": 24
     }
   },
   "confusion_matrix": [
     [
-      58,
+      39,
+      7,
+      9,
       0,
+      1,
       0,
+      0
+    ],
+    [
+      1,
+      76,
+      2,
+      1,
+      2,
+      3,
+      0
+    ],
+    [
+      18,
+      8,
+      122,
+      1,
+      19,
+      10,
+      0
+    ],
+    [
       0,
+      1,
       0,
+      17,
+      2,
       0,
       0
     ],
     [
       2,
-      56,
-      0,
-      0,
-      0,
-      0,
+      4,
+      12,
+      2,
+      137,
+      20,
       0
+    ],
+    [
+      2,
+      16,
+      33,
+      2,
+      132,
+      874,
+      1
     ],
     [
       0,
       1,
-      57,
       0,
       0,
+      2,
       0,
-      0
-    ],
-    [
-      0,
-      0,
-      0,
-      24,
-      0,
-      0,
-      0
-    ],
-    [
-      0,
-      0,
-      1,
-      0,
-      57,
-      0,
-      0
-    ],
-    [
-      0,
-      0,
-      0,
-      0,
-      1,
-      57,
-      0
-    ],
-    [
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      30
+      21
     ]
   ]
 }

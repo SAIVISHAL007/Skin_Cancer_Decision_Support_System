@@ -35,22 +35,19 @@ from src.evaluation.metrics import evaluate_classification_predictions
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger(__name__)
 
-def create_malignancy_boosted_sampler(df: pd.DataFrame, samples_per_epoch: int = 2240) -> WeightedRandomSampler:
+def create_malignancy_boosted_sampler(df: pd.DataFrame, samples_per_epoch: int = 3200) -> WeightedRandomSampler:
     """
-    Creates a WeightedRandomSampler that balances all 7 classes while giving a 1.35x priority boost
-    to critical malignant / pre-malignant categories:
-      - akiec (Actinic Keratosis / Squamous Cell Carcinoma)
-      - bcc   (Basal Cell Carcinoma)
-      - mel   (Malignant Melanoma)
+    Creates a tempered class-balanced WeightedRandomSampler (power=0.74) with a 1.25x priority boost
+    on malignant / pre-malignant categories (akiec, bcc, mel). Tempered weighting achieves strong
+    minority-class sensitivity without causing rare benign classes (df, vasc) to saturate OOD inputs.
     """
     labels = df["dx"].map(CLASS_TO_IDX).values
     class_counts = np.bincount(labels, minlength=len(CLASS_NAMES)).astype(np.float64)
-    class_weights = 1.0 / np.maximum(class_counts, 1.0)
+    class_weights = np.power(1.0 / np.maximum(class_counts, 1.0), 0.74)
 
-    # Boost critical cancer classes so the model achieves superior sensitivity on AKIEC/SCC, BCC, and MEL
     for cancer_cls in ["akiec", "bcc", "mel"]:
         c_idx = CLASS_TO_IDX[cancer_cls]
-        class_weights[c_idx] *= 1.35
+        class_weights[c_idx] *= 1.25
 
     sample_weights = class_weights[labels]
     return WeightedRandomSampler(
@@ -185,7 +182,8 @@ def run_experiment(
 
     logger.info(f"🚀 Initiating High-Accuracy Multimodal Training on {device} (Fold {fold_idx})")
 
-    splits_file = Path("experiments/configs/fold_assignments.json")
+    project_root = Path(__file__).resolve().parent.parent
+    splits_file = project_root / "experiments/configs/fold_assignments.json"
     if not splits_file.exists():
         logger.error(f"Splits file {splits_file} missing. Run prepare_ham10000_splits.py first!")
         sys.exit(1)
@@ -197,14 +195,18 @@ def run_experiment(
     train_ids = set(fold_data["train"])
     val_ids = set(fold_data["val"])
 
-    metadata_df = pd.read_csv("datasets/ham10000/HAM10000_metadata.csv")
+    metadata_df = pd.read_csv(project_root / "datasets/ham10000/HAM10000_metadata.csv")
     train_df = metadata_df[metadata_df["image_id"].isin(train_ids)].reset_index(drop=True)
     full_val_df = metadata_df[metadata_df["image_id"].isin(val_ids)].reset_index(drop=True)
-    val_df = get_balanced_val_df(full_val_df, per_class=55)
+
+    # Strict zero-leakage verification across both image_id and lesion_id
+    assert len(train_ids & val_ids) == 0, "Data leakage detected: overlapping image_id!"
+    assert len(set(train_df["lesion_id"]) & set(full_val_df["lesion_id"])) == 0, "Data leakage detected: overlapping lesion_id!"
+    val_df = full_val_df
 
     image_dirs = [
-        "datasets/ham10000/HAM10000_images_part_1",
-        "datasets/ham10000/HAM10000_images_part_2",
+        str(project_root / "datasets/ham10000/HAM10000_images_part_1"),
+        str(project_root / "datasets/ham10000/HAM10000_images_part_2"),
     ]
 
     train_ds = HAM10000Dataset(train_df, image_dirs, transform=get_train_transforms(), is_training=True)
@@ -221,15 +223,15 @@ def run_experiment(
     # Initialize Pretrained Model
     model = SkinCancerCDSSModel(num_classes=7, pretrained=True, enable_segmentation=True)
 
-    # Unfreeze Stages 2 & 3 of ConvNeXt and Swin so mid-level texture (AK/SCC crust, MEL network) is learned!
+    # Unfreeze Stages 1, 2 & 3 of ConvNeXt and Swin for full morphological adaptation
     for name, param in model.convnext.named_parameters():
-        if any(k in name for k in ["stages.2", "stages.3", "head", "norm"]):
+        if any(k in name for k in ["stages.1", "stages.2", "stages.3", "head", "norm"]):
             param.requires_grad = True
         else:
             param.requires_grad = False
 
     for name, param in model.swin.named_parameters():
-        if any(k in name for k in ["layers.2", "layers.3", "norm", "head"]):
+        if any(k in name for k in ["layers.1", "layers.2", "layers.3", "norm", "head"]):
             param.requires_grad = True
         else:
             param.requires_grad = False
@@ -248,13 +250,14 @@ def run_experiment(
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=epochs, eta_min=1e-6)
     scaler = torch.amp.GradScaler("cuda", enabled=(device.type == "cuda"))
 
-    # Priority class weights inside FocalLoss for AKIEC/SCC, BCC, MEL
-    cls_weights = torch.tensor([1.35, 1.30, 1.0, 1.0, 1.40, 0.90, 1.0], dtype=torch.float32, device=device)
-    cls_criterion = FocalLoss(gamma=1.5, weight=cls_weights)
+    # Priority class weights inside FocalLoss for AKIEC/SCC, BCC, MEL (tempered on rare benign DF)
+    cls_weights = torch.tensor([1.25, 1.20, 1.0, 0.85, 1.30, 0.90, 0.95], dtype=torch.float32, device=device)
+    cls_criterion = FocalLoss(gamma=1.2, weight=cls_weights)
     seg_criterion = CombinedDiceBCELoss()
 
     best_score = -1.0
-    out_dir = Path(save_dir)
+    best_val_metrics: Dict[str, Any] = {}
+    out_dir = project_root / save_dir
     out_dir.mkdir(parents=True, exist_ok=True)
 
     for epoch in range(1, epochs + 1):
@@ -279,6 +282,7 @@ def run_experiment(
 
         if b_acc > best_score:
             best_score = b_acc
+            best_val_metrics = val_metrics
             ckpt_payload = {
                 "epoch": epoch,
                 "model_state_dict": model.state_dict(),
@@ -290,10 +294,10 @@ def run_experiment(
                 torch.save(ckpt_payload, f)
             logger.info(f"✨ Saved Best Checkpoint -> {ckpt_path} (Balanced Acc: {best_score:.4f})")
 
-    log_dir = Path("experiments/logs")
+    log_dir = project_root / "experiments/logs"
     log_dir.mkdir(parents=True, exist_ok=True)
     with open(log_dir / "training_metrics_report.json", "w") as f:
-        json.dump(val_metrics, f, indent=2)
+        json.dump(best_val_metrics or val_metrics, f, indent=2)
     logger.info("✅ Training & Validation Complete! Report saved to experiments/logs/training_metrics_report.json")
 
 if __name__ == "__main__":

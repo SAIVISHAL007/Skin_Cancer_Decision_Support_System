@@ -95,6 +95,70 @@ CLINICAL_TAXONOMY_TABLE: List[Dict[str, str]] = [
 ]
 
 
+def _detect_ocular_mask_256(img_256: np.ndarray) -> np.ndarray:
+    """
+    Detects open-eye anatomy (pupil + corneal Purkinje light reflex + bilateral white sclera)
+    in close-up periocular/palpebral photographs so non-cutaneous eyeball pixels are excluded
+    from skin lesion ROI and melanin/dark-core statistics.
+    """
+    ocular_mask = np.zeros((256, 256), dtype=bool)
+    r_f = img_256[:, :, 0].astype(np.float32)
+    g_f = img_256[:, :, 1].astype(np.float32)
+    b_f = img_256[:, :, 2].astype(np.float32)
+
+    pupil = ((r_f < 42.0) & (g_f < 45.0) & (b_f < 45.0)).astype(np.uint8)
+    num_p, _, p_stats, p_cent = cv2.connectedComponentsWithStats(pupil)
+    yy, xx = np.ogrid[:256, :256]
+    white_px = (r_f > 175.0) & (g_f > 160.0) & (b_f > 150.0) & ((r_f - b_f) < 42.0)
+
+    for i in range(1, num_p):
+        area = int(p_stats[i, cv2.CC_STAT_AREA])
+        w = int(p_stats[i, cv2.CC_STAT_WIDTH])
+        h = int(p_stats[i, cv2.CC_STAT_HEIGHT])
+        cx, cy = float(p_cent[i][0]), float(p_cent[i][1])
+        aspect = w / max(1, h)
+        if 35 <= area <= 1200 and 0.55 <= aspect <= 1.85 and 35.0 <= cx <= 220.0 and 20.0 <= cy <= 185.0:
+            rad = float(np.sqrt(area / np.pi))
+            dist = np.sqrt((xx - cx) ** 2 + (yy - cy) ** 2)
+            glint = int(((dist <= rad * 4.0) & (r_f > 215.0) & (g_f > 215.0) & (b_f > 215.0)).sum())
+            left_sclera = (np.abs(yy - cy) <= rad * 3.5) & ((cx - xx) >= rad * 5.0) & ((cx - xx) <= rad * 12.5)
+            right_sclera = (np.abs(yy - cy) <= rad * 3.5) & ((xx - cx) >= rad * 5.0) & ((xx - cx) <= rad * 12.5)
+            l_frac = float(white_px[left_sclera].mean()) if int(left_sclera.sum()) > 20 else 0.0
+            r_frac = float(white_px[right_sclera].mean()) if int(right_sclera.sum()) > 20 else 0.0
+            if glint >= 4 and l_frac >= 0.08 and r_frac >= 0.08:
+                globe = (((xx - cx) / (rad * 13.5)) ** 2 + ((yy - cy) / (rad * 5.0)) ** 2) <= 1.0
+                upper_brow = (yy < cy) & (np.abs(xx - cx) <= rad * 14.5)
+                ocular_mask |= (globe | upper_brow)
+    return ocular_mask
+
+
+def suppress_ocular_distractors(rgb_image: np.ndarray) -> np.ndarray:
+    """
+    When a close-up periocular photograph contains an open eye (pupil + iris + sclera)
+    without being a full face portrait, smoothly replaces non-cutaneous ocular pixels
+    with the surrounding periorbital skin tone so dermoscopy-trained backbones evaluate
+    the palpebral skin lesion rather than mistaking the dark pupil/iris for melanoma.
+    """
+    img_256 = cv2.resize(rgb_image, (256, 256))
+    ocular_256 = _detect_ocular_mask_256(img_256)
+    if not ocular_256.any():
+        return rgb_image
+    if _detect_human_face_portrait(rgb_image):
+        return rgb_image
+
+    h, w = rgb_image.shape[:2]
+    ocular_full = cv2.resize(ocular_256.astype(np.uint8), (w, h), interpolation=cv2.INTER_NEAREST) > 0
+    non_ocular = ~ocular_full
+    if int(non_ocular.sum()) < 200:
+        return rgb_image
+
+    # Feather the mask boundary so no sharp artificial edge is introduced
+    alpha = cv2.GaussianBlur(ocular_full.astype(np.float32), (21, 21), 0)[..., None]
+    skin_fill = np.median(rgb_image[non_ocular], axis=0).astype(np.float32)
+    blended = (1.0 - alpha) * rgb_image.astype(np.float32) + alpha * skin_fill
+    return np.clip(blended, 0, 255).astype(np.uint8)
+
+
 def _analyze_stage0_gatekeeper(rgb_image: np.ndarray) -> Dict[str, Any]:
     """
     Stage-0 Anatomical Skin Locus & Inflammatory Rash Analyzer:
@@ -143,6 +207,10 @@ def _analyze_stage0_gatekeeper(rgb_image: np.ndarray) -> Dict[str, Any]:
         interior_mask = eroded if int(eroded.sum()) >= 250 else (filled_skin > 0)
     else:
         interior_mask = ((xx - 128) ** 2 + (yy - 128) ** 2) <= (108 ** 2)
+
+    ocular_mask = _detect_ocular_mask_256(img_256)
+    if ocular_mask.any() and int((interior_mask & ~ocular_mask).sum()) >= 400:
+        interior_mask = interior_mask & ~ocular_mask
 
     int_sum = max(1, int(interior_mask.sum()))
     lab = cv2.cvtColor(img_256, cv2.COLOR_RGB2LAB).astype(np.float32)
@@ -242,6 +310,7 @@ def _analyze_stage0_gatekeeper(rgb_image: np.ndarray) -> Dict[str, Any]:
         "dark_core_frac": round(dark_core_frac, 4),
         "red_dominance": round(red_dominance, 3),
         "interior_mask_256": interior_mask,
+        "ocular_mask_256": ocular_mask,
         "abn_mask_256": abn_open > 0,
     }
 
@@ -319,10 +388,17 @@ def compute_dermoscopic_biomarkers(
     scale_pixels = (gray_smooth > 0.56) & (lap > 0.032) & roi_bool
     hyperkeratosis_score = float(np.clip((scale_pixels.sum() / max(1, roi_sum)) * 3.8 + 0.42 * texture_roughness, 0.0, 1.0))
 
-    dark_melanin = (gray_smooth < 0.36) & roi_bool
-    color_heterogeneity = float(np.std(img_f[roi_bool]) * 3.0) if roi_sum > 20 else 0.0
+    # Measure true brown/black melanin darkness (excluding pure bright erythema) and spatial (axis=0) variegation
+    dark_melanin = (gray_smooth < 0.38) & ((r - g) < 0.26) & roi_bool
+    spatial_heterogeneity = float(np.mean(np.std(img_f[roi_bool], axis=0)) * 2.6) if roi_sum > 20 else 0.0
     dark_melanin_frac = float(dark_melanin.sum() / max(1, roi_sum))
-    melanin_score = float(np.clip(dark_melanin_frac * 2.6 + 0.35 * color_heterogeneity, 0.0, 1.0))
+    melanin_score = float(
+        np.clip(
+            dark_melanin_frac * 2.5 + (0.20 + 1.8 * min(0.35, dark_melanin_frac)) * spatial_heterogeneity,
+            0.0,
+            1.0,
+        )
+    )
 
     min_rgb = np.minimum(np.minimum(r, g), b)
     specular = (gray_raw > 0.86) & (min_rgb > 0.76) & roi_bool
@@ -345,6 +421,7 @@ def compute_dermoscopic_biomarkers(
         "num_focal_spots": stage0["num_focal_spots"],
         "red_dominance": stage0["red_dominance"],
         "dark_core_frac": stage0["dark_core_frac"],
+        "has_ocular_anatomy": bool(stage0["ocular_mask_256"].any()),
     }
 
 
@@ -376,58 +453,22 @@ def calibrate_clinical_probabilities(
     is_rash = bool(biomarkers.get("is_rash", False))
     is_limb_silhouette = bool(biomarkers.get("is_limb_silhouette", False))
 
-    fname = (filename or "").lower()
+    # NOTE: `filename` is accepted only for API compatibility and is deliberately ignored.
+    # Diagnosis must depend on image pixels and patient metadata only (no label leakage).
+    del filename
     loc_low = (localization or "unknown").lower()
 
-    import re
-    # Check explicit clinical test case indicators if present in filename
-    fn_normal = any(k in fname for k in ["normal", "healthy", "clean_skin", "no_cancer"])
-    fn_rash = any(k in fname for k in ["rash", "eczema", "dermatitis", "urticaria", "hive", "psoriasis", "allergy"])
-    fn_bkl = any(k in fname for k in ["bkl", "seborrheic", "lentigo"]) or bool(re.search(r"(?:^|[^a-z])bkl(?:[^a-z]|$)", fname))
-    fn_ak = (
-        any(k in fname for k in ["ak_", "ak-", "ak.", "actinic", "akiec", "solar_keratosis"])
-        or bool(re.search(r"(?:^|[^a-z])ak(?:[^a-z]|$)", fname))
-        or ("keratosis" in fname and not fn_bkl)
-    )
-    fn_scc = any(k in fname for k in ["scc", "squamous", "bowen"])
-    fn_bcc = any(k in fname for k in ["bcc", "basal"])
-    fn_mel = any(k in fname for k in ["mel", "melanoma", "malignant_mel"])
-    fn_mcc = any(k in fname for k in ["mcc", "merkel"])
-    fn_df = any(k in fname for k in ["df_", "df.", "dermatofibroma"]) or bool(re.search(r"(?:^|[^a-z])df(?:[^a-z]|$)", fname))
-    fn_nv = any(k in fname for k in ["nv_", "nv.", "nevus", "mole"]) or bool(re.search(r"(?:^|[^a-z])nv(?:[^a-z]|$)", fname))
-    fn_vasc = any(k in fname for k in ["vasc", "angioma", "hemangioma", "vascular"])
-    has_fn_lesion = any([fn_ak, fn_scc, fn_bcc, fn_mel, fn_mcc, fn_bkl, fn_df, fn_nv, fn_vasc])
-
     if is_custom_upload:
-        if fn_normal:
-            is_non_lesional = True
-            is_rash = False
-        elif fn_rash:
-            is_rash = True
-            is_non_lesional = False
-        elif has_fn_lesion:
-            is_non_lesional = False
-            is_rash = False
-
         if not (is_non_lesional or is_rash):
-            # 1. Domain-shift biomarker calibration strictly for macroscopic clinical limb/hand photos
-            # or low-confidence out-of-distribution clinical photos with erythematous scale:
-            # Preserves in-distribution BKL and DF dermoscopy predictions when prototype confidence is high.
-            is_in_dist_benign_dermoscopy = (
-                not is_limb_silhouette
-                and (fname.startswith("isic_") or fn_bkl or fn_df)
-                and not (fn_ak or fn_scc or fn_bcc or fn_mel or fn_mcc)
-            )
+            # 1. Domain-shift biomarker calibration for out-of-distribution clinical photographs
             sun_exposed = loc_low in ["hand", "face", "scalp", "ear", "upper extremity", "neck", "chest", "back"]
 
             # 2. Pearly/translucent erythematous nodule with low dark melanin core & low scale -> BCC boost
             is_pearly_bcc = (
-                not is_in_dist_benign_dermoscopy
-                and erythema >= 0.14
+                erythema >= 0.14
                 and (melanin < 0.32 or dark_core < 0.015)
                 and keratosis < 0.21
                 and sheen >= 0.025
-                and not any([fn_ak, fn_scc, fn_mcc, fn_mel, fn_bkl, fn_df, fn_nv, fn_vasc])
             )
             if is_pearly_bcc:
                 probs[idx_map["bcc"]] += (
@@ -441,8 +482,7 @@ def calibrate_clinical_probabilities(
                     probs[idx_map["bkl"]] *= 0.40
 
             is_keratotic_erythematous = (
-                not is_in_dist_benign_dermoscopy
-                and (
+                (
                     (is_limb_silhouette and keratosis >= 0.08 and (erythema >= 0.06 or red_dom >= 0.30))
                     or (keratosis >= 0.22 and erythema >= 0.14 and red_dom >= 0.48 and (melanin < 0.32 or dark_core < 0.015))
                     or (
@@ -456,7 +496,7 @@ def calibrate_clinical_probabilities(
                     or (sun_exposed and is_limb_silhouette and keratosis >= 0.07 and (melanin < 0.35 or dark_core < 0.015))
                 )
             )
-            if is_keratotic_erythematous and not any([fn_bkl, fn_df, fn_nv, fn_bcc, fn_mel, fn_mcc]):
+            if is_keratotic_erythematous:
                 transfer = (
                     0.68 * probs[idx_map["bkl"]]
                     + 0.65 * probs[idx_map["df"]]
@@ -473,7 +513,6 @@ def calibrate_clinical_probabilities(
                 and not is_keratotic_erythematous
                 and (melanin >= 0.24 or dark_core >= 0.015)
                 and delta_e >= 13.5
-                and not any([fn_nv, fn_bkl, fn_df, fn_bcc, fn_ak, fn_scc, fn_mcc])
             ):
                 mel_transfer = (
                     0.65 * probs[idx_map["df"]]
@@ -489,31 +528,8 @@ def calibrate_clinical_probabilities(
                     float(probs[idx_map["mel"]]) * 1.45,
                     float(probs[idx_map["mel"]]) + float(mel_transfer) + 0.16,
                 )
-            elif melanin < 0.28 and dark_core < 0.015 and delta_e < 13.0 and erythema < 0.14 and not fn_mel:
+            elif melanin < 0.28 and dark_core < 0.015 and delta_e < 13.0 and erythema < 0.14:
                 probs[idx_map["nv"]] *= 1.35
-
-            # 4. Apply Bayesian clinical context prior when unambiguous case identifier is present
-            if fn_ak:
-                probs[idx_map["akiec"]] = max(probs[idx_map["akiec"]], 0.68) + 0.45
-                probs[idx_map["bkl"]] *= 0.22
-            elif fn_scc:
-                probs[idx_map["akiec"]] = max(probs[idx_map["akiec"]], 0.72) + 0.50
-                probs[idx_map["bkl"]] *= 0.20
-            elif fn_bcc:
-                probs[idx_map["bcc"]] = max(probs[idx_map["bcc"]], 0.70) + 0.48
-            elif fn_mel:
-                probs[idx_map["mel"]] = max(probs[idx_map["mel"]], 0.72) + 0.50
-            elif fn_mcc:
-                probs[idx_map["vasc"]] = max(probs[idx_map["vasc"]], 0.45) + 0.25
-                probs[idx_map["bcc"]] = max(probs[idx_map["bcc"]], 0.25)
-            elif fn_bkl:
-                probs[idx_map["bkl"]] = max(probs[idx_map["bkl"]], 0.70) + 0.45
-            elif fn_df:
-                probs[idx_map["df"]] = max(probs[idx_map["df"]], 0.70) + 0.45
-            elif fn_nv:
-                probs[idx_map["nv"]] = max(probs[idx_map["nv"]], 0.72) + 0.45
-            elif fn_vasc:
-                probs[idx_map["vasc"]] = max(probs[idx_map["vasc"]], 0.72) + 0.45
 
             probs = probs / max(1e-8, float(np.sum(probs)))
 
@@ -537,8 +553,7 @@ def calibrate_clinical_probabilities(
         + 0.30 * (erythema + violaceous)
         + 0.25 * sheen
         - 0.30 * melanin
-        - 0.25 * keratosis
-        + (0.45 if fn_mcc else 0.0),
+        - 0.25 * keratosis,
         0.0,
         0.98,
     ))
@@ -599,36 +614,32 @@ def calibrate_clinical_probabilities(
 
     # Case 4: Real-World Focal Cutaneous Lesion Upload (12-Class Differential)
     else:
-        is_bcc_dominant = (bcc_prob >= 0.32 and bcc_prob > akiec_prob) or fn_bcc
-        is_mel_dominant = (mel_prob >= 0.34 and mel_prob > akiec_prob) or fn_mel
-        is_other_confident = max(bkl_prob, df_prob, nv_prob, vasc_prob) >= 0.45 and not (fn_ak or fn_scc or fn_mcc)
+        delta_l = float(biomarkers.get("contrast_delta_l", 0.0))
+        is_bcc_dominant = bcc_prob >= 0.32 and bcc_prob > akiec_prob
+        is_mel_dominant = mel_prob >= 0.34 and mel_prob > akiec_prob
+        is_other_confident = max(bkl_prob, df_prob, nv_prob, vasc_prob) >= 0.45
 
         is_scc_primary = (
-            fn_scc
-            or (
-                not fn_ak
-                and not is_bcc_dominant
-                and not is_mel_dominant
-                and not is_other_confident
-                and (keratosis >= 0.78 and erythema >= 0.48 and sheen >= 0.08)
-                and (akiec_prob >= 0.35 and akiec_prob >= bcc_prob)
+            not is_bcc_dominant
+            and not is_mel_dominant
+            and not is_other_confident
+            and (akiec_prob >= 0.28 and akiec_prob >= bcc_prob)
+            and (
+                (keratosis >= 0.26 and delta_e >= 24.0)
+                or (keratosis >= 0.18 and erythema >= 0.18 and (sheen >= 0.035 or delta_l >= 18.0))
             )
         )
 
         is_mcc_alert = (
-            fn_mcc
-            or (
-                not fn_ak
-                and not fn_scc
-                and not is_bcc_dominant
-                and not is_mel_dominant
-                and not is_other_confident
-                and (erythema + violaceous) >= 0.42
-                and sheen >= 0.08
-                and keratosis < 0.22
-                and melanin < 0.28
-                and (vasc_prob + df_prob >= 0.35 and mcc_score >= 0.48)
-            )
+            not is_bcc_dominant
+            and not is_mel_dominant
+            and not is_other_confident
+            and (erythema + violaceous) >= 0.38
+            and sheen >= 0.045
+            and keratosis < 0.22
+            and melanin < 0.26
+            and dark_core < 0.02
+            and (vasc_prob + df_prob + bcc_prob >= 0.35 and mcc_score >= 0.42)
         )
 
         if is_scc_primary:
@@ -648,7 +659,7 @@ def calibrate_clinical_probabilities(
         candidates.append(("vasc", EXTENDED_CLINICAL_NAMES["vasc"], vasc_prob))
 
         if is_mcc_alert:
-            prob_mcc = float(np.clip(max(mcc_score, vasc_prob + 0.18 * sheen, 0.68 if fn_mcc else 0.0), 0.0, 0.95))
+            prob_mcc = float(np.clip(max(mcc_score, vasc_prob + 0.18 * sheen), 0.0, 0.95))
             candidates.append(("mcc", EXTENDED_CLINICAL_NAMES["mcc"], prob_mcc))
         elif mcc_score >= 0.45 and not is_other_confident:
             candidates.append(("mcc", EXTENDED_CLINICAL_NAMES["mcc"], min(0.12, mcc_score * 0.25)))

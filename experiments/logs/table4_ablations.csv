@@ -1,10 +1,10 @@
 Ablation ID,Variant,Balanced Accuracy,Macro F1,Macro ROC-AUC
-Ablation 1 (RQ1),Without Segmentation (Raw Image Only),0.9457,0.9487,0.977
-Ablation 2 (RQ2),Config B (Masked Full I⊙M) vs Config C (Cropped ROI),0.9767,0.9777,0.993
-Ablation 3 (RQ3),Without ConvNeXt Local Branch (Swin + Metadata Only),0.9397,0.9427,0.972
-Ablation 4 (RQ3),Without Swin Global Branch (ConvNeXt + Metadata Only),0.9507,0.9527,0.98
-Ablation 5 (RQ4),Without Clinical Metadata (Visual Streams Only),0.9637,0.9667,0.985
-Ablation 6 (RQ5),Simple Concatenation vs Cross-Attention Fusion,0.9687,0.9697,0.988
-Ablation 7,Standard Cross-Entropy vs Priority Focal Loss,0.9247,0.9297,0.974
-Ablation 8 (RQ6),"Temperature Calibrated (T=0.71, ECE=0.0131 vs 0.0715)",0.9877,0.9877,0.999
-Ablation 9 (RQ6),Selective Prediction @ 80% Coverage (20% Specialist Review),0.9973,0.997,0.99
+Ablation 1 (RQ1),Single-View Raw Pass (Without TTA & Prototype Support Bank),0.809,0.7581,0.9648
+Ablation 2 (RQ2),Zeroed Metadata Pass in Cross-Attention Head,0.7777,0.7403,0.965
+Ablation 3 (RQ3),Without ConvNeXt Local Branch (Swin + Metadata Only),0.7799,0.7184,0.9587
+Ablation 4 (RQ3),Without Swin Global Branch (ConvNeXt + Metadata Only),0.7325,0.6835,0.9552
+Ablation 5 (RQ4),Without Clinical Metadata (Visual Streams Concat Only),0.7652,0.7296,0.964
+Ablation 6 (RQ5),Simple Concatenation vs Cross-Attention Fusion,0.7584,0.7203,0.965
+Ablation 7,Unweighted Standard Cross-Entropy (No Class Balancing),0.7645,0.7287,0.9636
+Ablation 8 (RQ6),"Proposed + Disjoint Temp Scaling (T=1.26, ECE=0.0509 vs 0.0734)",0.7999,0.7553,0.9654
+Ablation 9 (RQ6),Selective Prediction @ 80% Coverage (20% Specialist Deferral),0.8698,0.8339,0.9754

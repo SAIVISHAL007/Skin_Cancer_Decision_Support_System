@@ -59,6 +59,7 @@ from src.uncertainty.clinical_differential import (
     EXTENDED_CLINICAL_NAMES,
     compute_dermoscopic_biomarkers,
     calibrate_clinical_probabilities,
+    suppress_ocular_distractors,
 )
 from src.uncertainty.selective_prediction import (
     compute_pointwise_uncertainty,
@@ -233,8 +234,9 @@ def load_cached_model(ckpt_mtime: float = 0.0, cache_version: str = "v5_verified
 
 @st.cache_data
 def get_diverse_clinical_samples():
-    """Selects diverse benchmark cases across all 7 diagnostic categories from HAM10000."""
+    """Selects diverse benchmark cases strictly from held-out Fold-0 validation images across all 7 classes."""
     meta_csv = Path(project_root) / "datasets/ham10000/HAM10000_metadata.csv"
+    splits_path = Path(project_root) / "experiments/configs/fold_assignments.json"
     img_dirs = [
         Path(project_root) / "datasets/ham10000/HAM10000_images_part_1",
         Path(project_root) / "datasets/ham10000/HAM10000_images_part_2",
@@ -243,6 +245,13 @@ def get_diverse_clinical_samples():
         return {}, {}
 
     df = pd.read_csv(meta_csv)
+    if splits_path.exists():
+        with open(splits_path, "r", encoding="utf-8") as f:
+            val_ids = set(json.load(f)["fold_0"]["val"])
+        val_df = df[df["image_id"].isin(val_ids)]
+        if len(val_df) > 0:
+            df = val_df
+
     img_map = {}
     for d in img_dirs:
         if d.exists():
@@ -396,13 +405,14 @@ with tab_diag:
 
             # Domain Adaptation + Stage 3-5 Classification
             # Keep neural backbone input uncorrupted by background blacking; ensemble color constancy on custom uploads
+            cls_input_np = suppress_ocular_distractors(orig_np) if is_custom_upload else orig_np
             proc_np = preprocess_clinical_image(
-                orig_np,
+                cls_input_np,
                 crop_to_lesion=False,
                 mask=mask_probs,
                 apply_cc=(enable_color_constancy and is_custom_upload),
             )
-            img_tensor = val_transforms(image=orig_np)["image"].unsqueeze(0).to(device)
+            img_tensor = val_transforms(image=cls_input_np)["image"].unsqueeze(0).to(device)
             tta_orig = model.predict_tta(img_tensor, meta_tensor)
 
             if is_custom_upload and enable_color_constancy:

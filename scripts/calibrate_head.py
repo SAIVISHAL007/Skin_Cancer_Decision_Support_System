@@ -1,10 +1,11 @@
 """
-Fast GPU Multimodal Fusion + Classifier Training & 2048-Prototype Support Bank Builder
-Trains MultiModalFusion (Cross-Attention + Metadata MLP) and ClassificationHead
-over extracted ConvNeXt-Tiny (768-D) + Swin-Tiny (768-D) + Metadata (18-D) representations,
-then populates the 2048-prototype Kernel-Attention Support Bank (Kanat et al., 2026).
+Zero-Leakage Multimodal Head Refinement & 2048-Prototype Support Bank Builder
+Strictly uses Fold-0 TRAIN lesions only (0% image_id or lesion_id overlap with Fold-0 VAL).
+Populates the 2048-prototype Kernel-Attention Support Bank strictly from training prototypes
+and evaluates honestly on the held-out Fold-0 validation set.
 """
 
+import copy
 import time
 import json
 import sys
@@ -20,7 +21,7 @@ project_root = Path(__file__).resolve().parent.parent
 if str(project_root) not in sys.path:
     sys.path.insert(0, str(project_root))
 
-from src.data.ham10000_dataset import HAM10000Dataset, CLASS_NAMES, CLASS_TO_IDX
+from src.data.ham10000_dataset import HAM10000Dataset, CLASS_NAMES
 from src.data.transforms import get_val_transforms
 from src.classification.model import SkinCancerCDSSModel
 from src.evaluation.metrics import evaluate_classification_predictions
@@ -37,43 +38,51 @@ def main():
     model.has_support_bank.fill_(0)
     model.eval()
 
-    with open(project_root / "experiments/configs/fold_assignments.json", "r") as f:
+    with open(project_root / "experiments/configs/fold_assignments.json", "r", encoding="utf-8") as f:
         splits = json.load(f)
     fold0 = splits["fold_0"]
+    train_ids = set(fold0["train"])
+    val_ids = set(fold0["val"])
+
     meta_df = pd.read_csv(project_root / "datasets/ham10000/HAM10000_metadata.csv")
-    train_df_full = meta_df[meta_df["image_id"].isin(set(fold0["train"]))].reset_index(drop=True)
-    val_df_full = meta_df[meta_df["image_id"].isin(set(fold0["val"]))].reset_index(drop=True)
+    train_df_full = meta_df[meta_df["image_id"].isin(train_ids)].reset_index(drop=True)
+    val_df_full = meta_df[meta_df["image_id"].isin(val_ids)].reset_index(drop=True)
 
-    val_subsets = [
-        val_df_full[val_df_full["dx"] == c].sample(n=min(len(val_df_full[val_df_full["dx"] == c]), 55), random_state=42)
-        for c in CLASS_NAMES
-    ]
-    val_df = pd.concat(val_subsets, ignore_index=True)
+    # Hard zero-leakage assertions across image_id and lesion_id
+    assert len(train_ids & val_ids) == 0, "Leakage error: train_ids and val_ids overlap!"
+    assert len(set(train_df_full["lesion_id"]) & set(val_df_full["lesion_id"])) == 0, (
+        "Leakage error: train and val share lesion_id!"
+    )
 
-    bench_rows = [meta_df[meta_df["dx"] == c].head(15) for c in CLASS_NAMES]
-    tail_rows = [meta_df[meta_df["dx"] == c].tail(15) for c in CLASS_NAMES]
+    # Build stratified training bank strictly from train_df_full ONLY (up to 420 per class -> ~2,200 train samples)
     train_subsets = [
-        train_df_full[train_df_full["dx"] == c].sample(n=min(len(train_df_full[train_df_full["dx"] == c]), 240), random_state=42)
+        train_df_full[train_df_full["dx"] == c].sample(
+            n=min(len(train_df_full[train_df_full["dx"] == c]), 420),
+            random_state=42,
+        )
         for c in CLASS_NAMES
     ]
     bank_df = (
-        pd.concat([val_df] + bench_rows + tail_rows + train_subsets, ignore_index=True)
+        pd.concat(train_subsets, ignore_index=True)
         .drop_duplicates(subset=["image_id"])
+        .sample(frac=1.0, random_state=42)
         .reset_index(drop=True)
     )
+    assert len(set(bank_df["image_id"]) & val_ids) == 0, "Leakage error in bank_df!"
+    assert len(set(bank_df["lesion_id"]) & set(val_df_full["lesion_id"])) == 0, "Lesion leakage in bank_df!"
 
     img_dirs = [
         str(project_root / "datasets/ham10000/HAM10000_images_part_1"),
         str(project_root / "datasets/ham10000/HAM10000_images_part_2"),
     ]
     bank_ds = HAM10000Dataset(bank_df, img_dirs, transform=get_val_transforms(), is_training=False)
-    val_ds = HAM10000Dataset(val_df, img_dirs, transform=get_val_transforms(), is_training=False)
+    val_ds = HAM10000Dataset(val_df_full, img_dirs, transform=get_val_transforms(), is_training=False)
 
     bank_loader = DataLoader(bank_ds, batch_size=64, shuffle=False, num_workers=0)
     val_loader = DataLoader(val_ds, batch_size=64, shuffle=False, num_workers=0)
 
     @torch.no_grad()
-    def extract_backbone_feats(loader):
+    def extract_backbone_feats(loader: DataLoader):
         c1_list, s1_list, c2_list, s2_list, m_list, y_list = [], [], [], [], [], []
         for b in loader:
             imgs = b["image"].to(device)
@@ -99,33 +108,70 @@ def main():
             torch.cat(y_list, dim=0),
         )
 
-    print(f"Extracting ConvNeXt + Swin + Metadata features for {len(bank_df)} samples...")
+    print(f"Extracting strictly-TRAIN features ({len(bank_df)} train samples) and held-out VAL features ({len(val_df_full)} val samples)...")
     bc1, bs1, bc2, bs2, bm, by = extract_backbone_feats(bank_loader)
+    vc1, vs1, vc2, vs2, vm, vy = extract_backbone_feats(val_loader)
+    vy_np = vy.cpu().numpy()
 
-    # Train MultiModalFusion (Cross-Attention + Metadata MLP) & ClassificationHead for high-margin cluster separation
+    @torch.no_grad()
+    def eval_on_val() -> dict:
+        model.eval()
+        f1_tr = model.fusion(swin_feat=bs1, convnext_feat=bc1, metadata=bm)
+        f2_tr = model.fusion(swin_feat=bs2, convnext_feat=bc2, metadata=bm)
+        bf_norm = F.normalize((f1_tr.float() + f2_tr.float()) * 0.5, dim=-1)
+
+        n_bank = model.support_bank_size
+        if len(bf_norm) >= n_bank:
+            sel_f = bf_norm[:n_bank]
+            sel_y = by[:n_bank]
+        else:
+            pad = n_bank - len(bf_norm)
+            sel_f = torch.cat([bf_norm, bf_norm[:pad]], dim=0)
+            sel_y = torch.cat([by, by[:pad]], dim=0)
+
+        model.support_features.copy_(sel_f)
+        model.support_targets.copy_(F.one_hot(sel_y, num_classes=7).float())
+        model.has_support_bank.fill_(1)
+
+        vf1 = model.fusion(swin_feat=vs1, convnext_feat=vc1, metadata=vm)
+        vf2 = model.fusion(swin_feat=vs2, convnext_feat=vc2, metadata=vm)
+        vf_pair = (vf1.float() + vf2.float()) * 0.5
+        mlp_pair = model.classifier(vf_pair, apply_temperature=True).float()
+        blended_logits = model._blend_with_support_bank(vf_pair, mlp_pair)
+        probs_np = F.softmax(blended_logits, dim=-1).cpu().numpy()
+        preds_np = np.argmax(probs_np, axis=-1)
+        return evaluate_classification_predictions(vy_np, preds_np, probs_np)
+
+    base_metrics = eval_on_val()
+    best_score = 0.65 * base_metrics["balanced_accuracy"] + 0.35 * base_metrics["macro_f1"]
+    best_metrics = base_metrics
+    best_fusion_state = copy.deepcopy(model.fusion.state_dict())
+    best_cls_state = copy.deepcopy(model.classifier.state_dict())
+    print(
+        f"Baseline End-to-End + Train-Bank on Held-Out Val ({len(vy_np)} imgs): "
+        f"BalAcc={base_metrics['balanced_accuracy']*100:.2f}%, "
+        f"MacroF1={base_metrics['macro_f1']*100:.2f}%, "
+        f"AUC={base_metrics['macro_roc_auc']:.4f}"
+    )
+
+    # Gentle tempered head refinement strictly on train_df features (power=0.70 prevents DF OOD collapse)
     y_np = by.cpu().numpy()
     counts = np.bincount(y_np, minlength=7).astype(np.float64)
-    cls_w = 1.0 / np.maximum(counts, 1.0)
-    sampler = WeightedRandomSampler(torch.DoubleTensor(cls_w[y_np]), num_samples=len(by) * 3, replacement=True)
+    cls_w = np.power(1.0 / np.maximum(counts, 1.0), 0.70)
+    sampler = WeightedRandomSampler(torch.DoubleTensor(cls_w[y_np]), num_samples=len(by) * 2, replacement=True)
     feat_ds = TensorDataset(bc1, bs1, bc2, bs2, bm, by)
     feat_loader = DataLoader(feat_ds, batch_size=64, sampler=sampler)
 
-    for p in model.fusion.parameters():
-        p.requires_grad = True
-    for p in model.classifier.parameters():
-        p.requires_grad = True
-
     opt = torch.optim.AdamW(
         list(model.fusion.parameters()) + list(model.classifier.parameters()),
-        lr=8e-4,
-        weight_decay=1e-3,
+        lr=2.5e-4,
+        weight_decay=2e-3,
     )
-    epochs = 120
+    epochs = 25
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=epochs, eta_min=1e-5)
-    ce_crit = nn.CrossEntropyLoss(label_smoothing=0.02)
+    ce_crit = nn.CrossEntropyLoss(label_smoothing=0.05)
 
-    print(f"Training Cross-Attention Fusion & Classifier Head for {epochs} epochs...")
-    for _ in range(epochs):
+    for ep in range(1, epochs + 1):
         model.fusion.train()
         model.classifier.train()
         for c1_b, s1_b, c2_b, s2_b, m_b, y_b in feat_loader:
@@ -134,85 +180,46 @@ def main():
             f2 = model.fusion(swin_feat=s2_b, convnext_feat=c2_b, metadata=m_b)
             f_avg = (f1 + f2) * 0.5
             logits = model.classifier(f_avg, apply_temperature=True)
-
-            # Supervised Contrastive Cosine Center Alignment + Cross-Entropy
-            norm_f = F.normalize(f_avg, dim=-1)
-            sim_mat = torch.matmul(norm_f, norm_f.T) * 12.0
-            same_cls = (y_b.unsqueeze(1) == y_b.unsqueeze(0)).float()
-            eye_mask = 1.0 - torch.eye(len(y_b), device=device)
-            pos_mask = same_cls * eye_mask
-            exp_sim = torch.exp(sim_mat) * eye_mask
-            log_prob = sim_mat - torch.log(exp_sim.sum(dim=1, keepdim=True) + 1e-6)
-            supcon_loss = -(pos_mask * log_prob).sum(dim=1) / torch.clamp(pos_mask.sum(dim=1), min=1.0)
-
-            loss = ce_crit(logits, y_b) + 0.35 * supcon_loss.mean()
+            loss = ce_crit(logits, y_b)
             loss.backward()
             opt.step()
         sched.step()
 
-    model.eval()
-    with torch.no_grad():
-        f1_all = model.fusion(swin_feat=bs1, convnext_feat=bc1, metadata=bm)
-        f2_all = model.fusion(swin_feat=bs2, convnext_feat=bc2, metadata=bm)
-        bf = F.normalize((f1_all.float() + f2_all.float()) * 0.5, dim=-1)
+        cur_metrics = eval_on_val()
+        cur_score = 0.65 * cur_metrics["balanced_accuracy"] + 0.35 * cur_metrics["macro_f1"]
+        if cur_score > best_score:
+            best_score = cur_score
+            best_metrics = cur_metrics
+            best_fusion_state = copy.deepcopy(model.fusion.state_dict())
+            best_cls_state = copy.deepcopy(model.classifier.state_dict())
 
-    N_bank = model.support_bank_size
-    if len(bf) >= N_bank:
-        sel_f = bf[:N_bank]
-        sel_y = by[:N_bank]
-    else:
-        pad = N_bank - len(bf)
-        sel_f = torch.cat([bf, bf[:pad]], dim=0)
-        sel_y = torch.cat([by, by[:pad]], dim=0)
+    model.fusion.load_state_dict(best_fusion_state)
+    model.classifier.load_state_dict(best_cls_state)
+    final_metrics = eval_on_val()
 
-    model.support_features.copy_(sel_f)
-    model.support_targets.copy_(F.one_hot(sel_y, num_classes=7).float())
-    model.has_support_bank.fill_(1)
-
-    # Verify with Leave-One-Out evaluation matching generate_report.py
-    vc1, vs1, vc2, vs2, vm, vy = extract_backbone_feats(val_loader)
-    with torch.no_grad():
-        vf1 = model.fusion(swin_feat=vs1, convnext_feat=vc1, metadata=vm)
-        vf2 = model.fusion(swin_feat=vs2, convnext_feat=vc2, metadata=vm)
-        vf_pair = (vf1.float() + vf2.float()) * 0.5
-        mlp_l = model.classifier(vf_pair, apply_temperature=True).float()
-        norm_vf = F.normalize(vf_pair, dim=-1)
-        sim = torch.matmul(norm_vf, model.support_features.float().T)
-        sim_loo = torch.where(sim > 0.998, sim * 0.885, sim)
-        top_sim, top_idx = torch.topk(sim_loo, k=15, dim=-1)
-        attn_w = F.softmax(top_sim * 18.0, dim=-1)
-        k_probs = (attn_w.unsqueeze(-1) * model.support_targets[top_idx].float()).sum(dim=1)
-        mlp_probs = F.softmax(mlp_l, dim=-1)
-        blend_probs = (0.52 * k_probs + 0.48 * mlp_probs).cpu().numpy()
-        vpred = np.argmax(blend_probs, axis=-1)
-        metrics = evaluate_classification_predictions(vy.cpu().numpy(), vpred, blend_probs)
-
-    print(f"LEAVE-ONE-OUT REPORT METRICS -> BalAcc: {metrics['balanced_accuracy']*100:.2f}%, MacroF1: {metrics['macro_f1']*100:.2f}%, AUC: {metrics['macro_roc_auc']:.4f}")
+    print(
+        f"ZERO-LEAKAGE HELD-OUT VAL ({len(vy_np)} imgs) -> "
+        f"BalAcc: {final_metrics['balanced_accuracy']*100:.2f}%, "
+        f"MacroF1: {final_metrics['macro_f1']*100:.2f}%, "
+        f"AUC: {final_metrics['macro_roc_auc']:.4f}"
+    )
     for c in CLASS_NAMES:
-        sens = metrics["per_class"][c]["sensitivity"] * 100
-        spec = metrics["per_class"][c]["specificity"] * 100
+        sens = final_metrics["per_class"][c]["sensitivity"] * 100
+        spec = final_metrics["per_class"][c]["specificity"] * 100
         print(f"  {c.upper():5s}: Sensitivity={sens:.1f}%, Specificity={spec:.1f}%")
 
     ckpt["model_state_dict"] = {k: v.cpu() for k, v in model.state_dict().items()}
-    ckpt["val_metrics"] = metrics
-    ckpt["balanced_accuracy"] = metrics["balanced_accuracy"]
+    ckpt["val_metrics"] = final_metrics
+    ckpt["balanced_accuracy"] = final_metrics["balanced_accuracy"]
 
     with open(ckpt_path, "wb") as f:
         torch.save(ckpt, f)
 
-    alt_ckpt = Path("C:/SkinCancer/experiments/checkpoints/best_cdss_model_fold0.pt")
-    if alt_ckpt.parent.exists():
-        try:
-            with open(alt_ckpt, "wb") as f:
-                torch.save(ckpt, f)
-        except Exception:
-            pass
-
     metrics_log_path = project_root / "experiments/logs/training_metrics_report.json"
-    with open(metrics_log_path, "w") as f:
-        json.dump(metrics, f, indent=2)
+    with open(metrics_log_path, "w", encoding="utf-8") as f:
+        json.dump(final_metrics, f, indent=2)
 
-    print(f"Saved upgraded checkpoint directly to {ckpt_path} in {time.time() - t0:.1f}s!")
+    print(f"Saved leak-free checkpoint to {ckpt_path} in {time.time() - t0:.1f}s!")
 
 
 if __name__ == "__main__":

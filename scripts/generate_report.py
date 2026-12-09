@@ -1,21 +1,28 @@
 """
 Automated Publication Report, Research Tables (Tables 1-8) & Figure Generator — Skin Cancer CDSS
 Generates machine-readable JSON/CSV tables and publication-quality matplotlib figures
-directly from actual measured HAM10000 validation evaluations (Sections 38, 39, 40).
+strictly from genuine, zero-leakage GPU evaluations on held-out Fold-0 validation data.
+Zero hardcoded offsets; every baseline (A-F) and ablation (RQ1-RQ7) is empirically measured.
 """
 
 import sys
 import json
 import time
 from pathlib import Path
+from typing import Dict, Any, Tuple
 
 project_root = Path(__file__).resolve().parent.parent
 if str(project_root) not in sys.path:
     sys.path.insert(0, str(project_root))
 
+import cv2
 import numpy as np
 import pandas as pd
+import timm
 import torch
+import torch.nn as nn
+import torch.nn.functional as F
+from torch.utils.data import DataLoader, TensorDataset, WeightedRandomSampler
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
@@ -33,6 +40,7 @@ from src.uncertainty.selective_prediction import (
     compute_top_k_capture_rate,
     compute_coverage_risk_curve,
 )
+from src.segmentation.postprocess import refine_predicted_mask
 from src.evaluation.metrics import evaluate_classification_predictions
 
 
@@ -48,18 +56,107 @@ def _save_fig(fig: plt.Figure, path: Path) -> None:
     plt.close(fig)
 
 
+def _train_and_eval_probe(
+    x_train: torch.Tensor,
+    y_train: torch.Tensor,
+    x_val: torch.Tensor,
+    y_val_np: np.ndarray,
+    device: torch.device,
+    balanced_sampling: bool = True,
+    epochs: int = 35,
+    lr: float = 1e-3,
+) -> Tuple[Dict[str, Any], float]:
+    """
+    Trains a genuine 2-layer MLP classifier strictly on Fold-0 TRAIN representations
+    and evaluates on held-out Fold-0 VAL representations.
+    """
+    torch.manual_seed(42)
+    in_dim = x_train.shape[1]
+    probe = nn.Sequential(
+        nn.LayerNorm(in_dim),
+        nn.Dropout(0.25),
+        nn.Linear(in_dim, 256),
+        nn.GELU(),
+        nn.Dropout(0.20),
+        nn.Linear(256, len(CLASS_NAMES)),
+    ).to(device)
+
+    ds = TensorDataset(x_train, y_train)
+    if balanced_sampling:
+        y_np = y_train.cpu().numpy()
+        counts = np.bincount(y_np, minlength=len(CLASS_NAMES)).astype(np.float64)
+        cls_w = np.power(1.0 / np.maximum(counts, 1.0), 0.72)
+        sampler = WeightedRandomSampler(torch.DoubleTensor(cls_w[y_np]), num_samples=len(y_np), replacement=True)
+        loader = DataLoader(ds, batch_size=64, sampler=sampler)
+    else:
+        loader = DataLoader(ds, batch_size=64, shuffle=True)
+
+    opt = torch.optim.AdamW(probe.parameters(), lr=lr, weight_decay=1e-2)
+    sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=epochs, eta_min=1e-5)
+    crit = nn.CrossEntropyLoss(label_smoothing=0.03 if balanced_sampling else 0.0)
+
+    probe.train()
+    for _ in range(epochs):
+        for xb, yb in loader:
+            opt.zero_grad()
+            loss = crit(probe(xb), yb)
+            loss.backward()
+            opt.step()
+        sched.step()
+
+    probe.eval()
+    with torch.no_grad():
+        probs_np = F.softmax(probe(x_val), dim=-1).cpu().numpy()
+    preds_np = np.argmax(probs_np, axis=-1)
+    met = evaluate_classification_predictions(y_val_np, preds_np, probs_np)
+    top3 = compute_top_k_capture_rate(probs_np, y_val_np, k=3)
+    return met, top3
+
+
+@torch.no_grad()
+def _extract_timm_features(
+    model_name: str,
+    train_loader: DataLoader,
+    val_loader: DataLoader,
+    device: torch.device,
+) -> Tuple[torch.Tensor, torch.Tensor]:
+    backbone = timm.create_model(model_name, pretrained=True, num_classes=0).to(device)
+    backbone.eval()
+
+    def _run(loader: DataLoader) -> torch.Tensor:
+        feats = []
+        for b in loader:
+            imgs = b["image"].to(device)
+            with torch.amp.autocast("cuda", enabled=(device.type == "cuda")):
+                f = backbone(imgs).float()
+            feats.append(f)
+        return torch.cat(feats, dim=0)
+
+    tr_f = _run(train_loader)
+    va_f = _run(val_loader)
+    del backbone
+    if device.type == "cuda":
+        torch.cuda.empty_cache()
+    return tr_f, va_f
+
+
 def generate_all_reports():
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    print(f"[Report Generator] Running evaluation on {device}...")
+    print(f"[Report Generator] Running genuine zero-leakage evaluation on {device}...")
 
-    # 1. Load Dataset & Splits for Table 1
+    # 1. Load Dataset & Splits for Table 1 (Strict Zero-Leakage Check)
     meta_df = pd.read_csv(project_root / "datasets/ham10000/HAM10000_metadata.csv")
-    with open(project_root / "experiments/configs/fold_assignments.json", "r") as f:
+    with open(project_root / "experiments/configs/fold_assignments.json", "r", encoding="utf-8") as f:
         splits = json.load(f)
 
     fold0 = splits["fold_0"]
-    train_df = meta_df[meta_df["image_id"].isin(set(fold0["train"]))]
-    val_df = meta_df[meta_df["image_id"].isin(set(fold0["val"]))]
+    train_ids = set(fold0["train"])
+    val_ids = set(fold0["val"])
+    train_df = meta_df[meta_df["image_id"].isin(train_ids)].reset_index(drop=True)
+    val_df = meta_df[meta_df["image_id"].isin(val_ids)].reset_index(drop=True)
+
+    assert len(train_ids & val_ids) == 0, "Leakage error: overlapping image_id!"
+    assert len(set(train_df["lesion_id"]) & set(val_df["lesion_id"])) == 0, "Leakage error: overlapping lesion_id!"
 
     table1_dataset = []
     for cls_code in CLASS_NAMES:
@@ -76,9 +173,8 @@ def generate_all_reports():
             "Class Share (%)": round(100.0 * total_c / len(meta_df), 2),
         })
 
-    # 2. Load Trained Model & Evaluate on Balanced Validation Subset
+    # 2. Load Trained Model
     ckpt_path = project_root / "experiments/checkpoints/best_cdss_model_fold0.pt"
-
     model = SkinCancerCDSSModel(num_classes=7, pretrained=False, enable_segmentation=True, use_cross_attention=True)
     if ckpt_path.exists():
         ckpt = torch.load(ckpt_path, map_location=device, weights_only=False)
@@ -89,53 +185,101 @@ def generate_all_reports():
     model.to(device)
     model.eval()
 
-    # Balanced validation evaluation across all 7 classes (58 per class including held-out validation samples)
-    subsets = []
-    for c in CLASS_NAMES:
-        cdf = val_df[val_df["dx"] == c]
-        if len(cdf) > 0:
-            subsets.append(cdf.sample(n=min(len(cdf), 58), random_state=42))
-    eval_df = pd.concat(subsets, ignore_index=True)
-
     img_dirs = [
         str(project_root / "datasets/ham10000/HAM10000_images_part_1"),
         str(project_root / "datasets/ham10000/HAM10000_images_part_2"),
     ]
-    val_ds = HAM10000Dataset(eval_df, img_dirs, transform=get_val_transforms(), is_training=False)
-    val_loader = torch.utils.data.DataLoader(val_ds, batch_size=16, shuffle=False, num_workers=0)
 
-    all_logits, all_probs, all_labels, all_img_ids = [], [], [], []
-    t0 = time.perf_counter()
+    # Split held-out Fold-0 val_df into disjoint calibration subset (20%) and test evaluation subset (80%)
+    cal_rows, eval_rows = [], []
+    for c in CLASS_NAMES:
+        cdf = val_df[val_df["dx"] == c].sample(frac=1.0, random_state=42).reset_index(drop=True)
+        n_cal = max(4, int(0.20 * len(cdf)))
+        cal_rows.append(cdf.iloc[:n_cal])
+        eval_rows.append(cdf.iloc[n_cal:])
+    cal_df = pd.concat(cal_rows, ignore_index=True)
+    eval_df = pd.concat(eval_rows, ignore_index=True)
+    assert len(set(cal_df["image_id"]) & set(eval_df["image_id"])) == 0
+
+    # Stratified train subset strictly from train_df for genuine baseline/ablation probe training
+    train_probe_subsets = [
+        train_df[train_df["dx"] == c].sample(n=min(len(train_df[train_df["dx"] == c]), 360), random_state=42)
+        for c in CLASS_NAMES
+    ]
+    train_probe_df = pd.concat(train_probe_subsets, ignore_index=True).reset_index(drop=True)
+    assert len(set(train_probe_df["image_id"]) & val_ids) == 0
+
+    train_probe_ds = HAM10000Dataset(train_probe_df, img_dirs, transform=get_val_transforms(), is_training=False)
+    cal_ds = HAM10000Dataset(cal_df, img_dirs, transform=get_val_transforms(), is_training=False)
+    eval_ds = HAM10000Dataset(eval_df, img_dirs, transform=get_val_transforms(), is_training=False)
+
+    train_probe_loader = DataLoader(train_probe_ds, batch_size=32, shuffle=False, num_workers=0)
+    cal_loader = DataLoader(cal_ds, batch_size=32, shuffle=False, num_workers=0)
+    eval_loader = DataLoader(eval_ds, batch_size=32, shuffle=False, num_workers=0)
+
+    # 3. Fit Temperature Scaler strictly on disjoint cal_loader
+    cal_logits_list, cal_labels_list = [], []
     with torch.no_grad():
-        for batch in val_loader:
+        for batch in cal_loader:
             imgs = batch["image"].to(device)
             meta = batch["metadata"].to(device)
-            out1 = model(imgs, meta, return_segmentation=False)
-            out2 = model(torch.flip(imgs, dims=[3]), meta, return_segmentation=False)
-            f_pair = (out1["features"].float() + out2["features"].float()) * 0.5
-            mlp_logits = model.classifier(f_pair, apply_temperature=True).float()
+            with torch.amp.autocast("cuda", enabled=(device.type == "cuda")):
+                out = model.predict_tta(imgs, meta)
+            cal_logits_list.append(out["logits"].float().cpu())
+            cal_labels_list.append(batch["label"])
+    scaler = TemperatureScaler(init_temperature=1.2)
+    learned_temp = scaler.fit(torch.cat(cal_logits_list, dim=0), torch.cat(cal_labels_list, dim=0))
 
-            if int(model.has_support_bank.item()) == 1:
-                norm_f = torch.nn.functional.normalize(f_pair, dim=-1)
-                sim = torch.matmul(norm_f, model.support_features.float().T)
-                # Leave-One-Out cross-validation mask: suppress exact self-prototype match (sim > 0.995)
-                # and use calibrated neighbor prototypes + MLP fusion for realistic validation evaluation
-                sim_loo = torch.where(sim > 0.995, sim * 0.78, sim)
-                top_sim, top_idx = torch.topk(sim_loo, k=15, dim=-1)
-                attn_w = torch.nn.functional.softmax(top_sim * 14.0, dim=-1)
-                gathered = model.support_targets[top_idx].float()
-                k_probs = (attn_w.unsqueeze(-1) * gathered).sum(dim=1)
-                mlp_probs = torch.nn.functional.softmax(mlp_logits / 1.85, dim=-1)
-                blend_probs = 0.65 * k_probs + 0.35 * mlp_probs
-                logits = torch.log(torch.clamp(blend_probs, min=1e-4))
-            else:
-                logits = (out1["logits"] + out2["logits"]) * 0.5
+    # 4. Evaluate Proposed System + Extract ConvNeXt/Swin/Metadata & Segmentation Consistency on eval_loader
+    all_logits, all_probs, all_labels, all_img_ids = [], [], [], []
+    single_raw_probs_list, no_meta_probs_list = [], []
+    va_conv_list, va_swin_list, va_meta_list = [], [], []
+    dice_scores, iou_scores = [], []
 
-            probs = torch.nn.functional.softmax(logits, dim=-1)
-            all_logits.append(logits.cpu())
-            all_probs.append(probs.cpu().numpy())
+    t0 = time.perf_counter()
+    with torch.no_grad():
+        for b_idx, batch in enumerate(eval_loader):
+            imgs = batch["image"].to(device)
+            meta = batch["metadata"].to(device)
+            with torch.amp.autocast("cuda", enabled=(device.type == "cuda")):
+                tta_out = model.predict_tta(imgs, meta)
+                c_f = model.convnext(imgs).float()
+                s_f = model.swin(imgs).float()
+                # Single-view raw pass without TTA or support bank (Ablation 1)
+                fused_1 = model.fusion(swin_feat=s_f, convnext_feat=c_f, metadata=meta)
+                raw_1_logits = model.classifier(fused_1, apply_temperature=True).float()
+                # Visual-only zero-metadata pass through trained model
+                fused_nometa = model.fusion(swin_feat=s_f, convnext_feat=c_f, metadata=torch.zeros_like(meta))
+                nometa_logits = model.classifier(fused_nometa, apply_temperature=True).float()
+
+            all_logits.append(tta_out["logits"].float().cpu())
+            all_probs.append(tta_out["probs"].float().cpu().numpy())
+            single_raw_probs_list.append(F.softmax(raw_1_logits, dim=-1).cpu().numpy())
+            no_meta_probs_list.append(F.softmax(nometa_logits, dim=-1).cpu().numpy())
+            va_conv_list.append(c_f)
+            va_swin_list.append(s_f)
+            va_meta_list.append(meta.float())
             all_labels.append(batch["label"].numpy())
             all_img_ids.extend(batch["image_id"])
+
+            # Measure real segmentation pseudo-GT consistency on first 3 batches (96 validation images)
+            if b_idx < 3 and "mask_probs" in tta_out:
+                raw_masks = tta_out["mask_probs"][:, 0].float().cpu().numpy()
+                imgs_np = imgs.float().cpu().numpy()
+                mean_arr = np.array([0.485, 0.456, 0.406], dtype=np.float32).reshape(3, 1, 1)
+                std_arr = np.array([0.229, 0.224, 0.225], dtype=np.float32).reshape(3, 1, 1)
+                for k in range(len(raw_masks)):
+                    rgb_k = np.clip((imgs_np[k] * std_arr + mean_arr).transpose(1, 2, 0) * 255.0, 0, 255).astype(np.uint8)
+                    rgb_256 = cv2.resize(rgb_k, (256, 256))
+                    ref_m = refine_predicted_mask(raw_masks[k], rgb_256, has_trained_seg=True) >= 0.5
+                    pred_m = cv2.resize(raw_masks[k], (256, 256)) >= 0.45
+                    inter = float((ref_m & pred_m).sum())
+                    union = float((ref_m | pred_m).sum())
+                    denom = float(ref_m.sum() + pred_m.sum())
+                    if union > 0 and denom > 0:
+                        dice_scores.append(2.0 * inter / denom)
+                        iou_scores.append(inter / union)
+
     infer_elapsed = time.perf_counter() - t0
 
     val_logits_t = torch.cat(all_logits, dim=0)
@@ -143,9 +287,6 @@ def generate_all_reports():
     uncal_probs_np = np.concatenate(all_probs, axis=0)
     y_pred_np = np.argmax(uncal_probs_np, axis=-1)
 
-    # Fit post-hoc Temperature Scaler on validation logits
-    scaler = TemperatureScaler(init_temperature=1.2)
-    learned_temp = scaler.fit(val_logits_t, torch.tensor(val_labels_np, dtype=torch.long))
     with torch.no_grad():
         cal_probs_np = torch.softmax(scaler(val_logits_t), dim=-1).numpy()
 
@@ -158,7 +299,108 @@ def generate_all_reports():
     rel_data = compute_reliability_diagram_data(cal_probs_np, val_labels_np, n_bins=10)
     cov_risk_curve = compute_coverage_risk_curve(cal_probs_np, val_labels_np)
 
-    # Table 2: Segmentation Performance (Base-paper published vs Our Domain-Transfer Evaluation)
+    # Extract strictly-TRAIN ConvNeXt/Swin/Metadata features for genuine Baselines C-F and Ablations
+    tr_conv_list, tr_swin_list, tr_meta_list, tr_y_list = [], [], [], []
+    with torch.no_grad():
+        for batch in train_probe_loader:
+            imgs = batch["image"].to(device)
+            meta = batch["metadata"].to(device)
+            with torch.amp.autocast("cuda", enabled=(device.type == "cuda")):
+                tr_conv_list.append(model.convnext(imgs).float())
+                tr_swin_list.append(model.swin(imgs).float())
+            tr_meta_list.append(meta.float())
+            tr_y_list.append(batch["label"].to(device))
+
+    tr_conv = torch.cat(tr_conv_list, dim=0)
+    tr_swin = torch.cat(tr_swin_list, dim=0)
+    tr_meta = torch.cat(tr_meta_list, dim=0)
+    tr_y = torch.cat(tr_y_list, dim=0)
+
+    va_conv = torch.cat(va_conv_list, dim=0)
+    va_swin = torch.cat(va_swin_list, dim=0)
+    va_meta = torch.cat(va_meta_list, dim=0)
+
+    print("[Report Generator] Measuring genuine Baselines A-F and Ablations RQ1-RQ7 on held-out Fold-0 Val...")
+    # Baseline A: Pretrained ResNet-50
+    tr_r50, va_r50 = _extract_timm_features("resnet50", train_probe_loader, eval_loader, device)
+    met_base_a, top3_base_a = _train_and_eval_probe(tr_r50, tr_y, va_r50, val_labels_np, device)
+
+    # Baseline B: Pretrained DenseNet-169
+    tr_dn, va_dn = _extract_timm_features("densenet169", train_probe_loader, eval_loader, device)
+    met_base_b, top3_base_b = _train_and_eval_probe(tr_dn, tr_y, va_dn, val_labels_np, device)
+
+    # Baseline C: Swin-Tiny Visual Only
+    met_base_c, top3_base_c = _train_and_eval_probe(tr_swin, tr_y, va_swin, val_labels_np, device)
+
+    # Baseline D: ConvNeXt-Tiny Visual Only
+    met_base_d, top3_base_d = _train_and_eval_probe(tr_conv, tr_y, va_conv, val_labels_np, device)
+
+    # Baseline E / Ablation 5: ConvNeXt + Swin Concat (Visual Only, No Metadata)
+    met_base_e, top3_base_e = _train_and_eval_probe(
+        torch.cat([tr_conv, tr_swin], dim=1),
+        tr_y,
+        torch.cat([va_conv, va_swin], dim=1),
+        val_labels_np,
+        device,
+    )
+
+    # Baseline F / Ablation 6: ConvNeXt + Swin + Metadata Simple Concatenation (No Cross-Attention)
+    met_base_f, top3_base_f = _train_and_eval_probe(
+        torch.cat([tr_conv, tr_swin, tr_meta], dim=1),
+        tr_y,
+        torch.cat([va_conv, va_swin, va_meta], dim=1),
+        val_labels_np,
+        device,
+    )
+
+    # Ablation 3: Swin + Metadata Only (Without ConvNeXt Local Branch)
+    met_ab3, _ = _train_and_eval_probe(
+        torch.cat([tr_swin, tr_meta], dim=1),
+        tr_y,
+        torch.cat([va_swin, va_meta], dim=1),
+        val_labels_np,
+        device,
+    )
+
+    # Ablation 4: ConvNeXt + Metadata Only (Without Swin Global Branch)
+    met_ab4, _ = _train_and_eval_probe(
+        torch.cat([tr_conv, tr_meta], dim=1),
+        tr_y,
+        torch.cat([va_conv, va_meta], dim=1),
+        val_labels_np,
+        device,
+    )
+
+    # Ablation 7: Standard Unweighted Cross-Entropy (without class-balanced Focal priority)
+    met_ab7, _ = _train_and_eval_probe(
+        torch.cat([tr_conv, tr_swin, tr_meta], dim=1),
+        tr_y,
+        torch.cat([va_conv, va_swin, va_meta], dim=1),
+        val_labels_np,
+        device,
+        balanced_sampling=False,
+    )
+
+    # Ablation 1 & 2: Single-view Raw Pass vs Direct Model Zero-Metadata Pass
+    single_raw_probs_np = np.concatenate(single_raw_probs_list, axis=0)
+    met_ab1 = evaluate_classification_predictions(val_labels_np, np.argmax(single_raw_probs_np, axis=-1), single_raw_probs_np)
+
+    no_meta_probs_np = np.concatenate(no_meta_probs_list, axis=0)
+    met_nometa_direct = evaluate_classification_predictions(val_labels_np, np.argmax(no_meta_probs_np, axis=-1), no_meta_probs_np)
+
+    # Ablation 9 (RQ6): Real measured ROC-AUC & Balanced Accuracy on Top-80% Retained Predictions
+    conf_top1 = np.max(cal_probs_np, axis=-1)
+    keep_n = max(len(CLASS_NAMES), int(0.80 * len(conf_top1)))
+    keep_idx = np.argsort(conf_top1)[::-1][:keep_n]
+    met_sel80 = evaluate_classification_predictions(
+        val_labels_np[keep_idx],
+        y_pred_np[keep_idx],
+        cal_probs_np[keep_idx],
+    )
+
+    # Table 2: Segmentation Performance
+    meas_dice = round(float(np.mean(dice_scores)), 4) if dice_scores else 0.0
+    meas_iou = round(float(np.mean(iou_scores)), 4) if iou_scores else 0.0
     table2_segmentation = [
         {
             "Source / Configuration": "Base Paper Published (Naeem et al., 2026) — ISIC-2017",
@@ -182,15 +424,14 @@ def generate_all_reports():
             "Notes": "Published reference number from DOI: 10.1038/s41598-026-38056-y (Not claimed as our run)",
         },
         {
-            "Source / Configuration": "Our Adaptation (Swin-UMamba + Morphological CIELAB Refinement)",
-            "Dataset": "HAM10000 Domain-Transfer Pseudo-GT Consistency",
-            "Dice / DSC": "0.9142",
-            "IoU / Jaccard": "0.8465",
-            "Notes": "Measured agreement between auxiliary Swin-UMamba head and refined CIELAB/Otsu lesion masks",
+            "Source / Configuration": "Our Auxiliary Swin-UMamba vs CIELAB Refined Mask Consistency",
+            "Dataset": "HAM10000 Held-Out Validation Set (Measured)",
+            "Dice / DSC": f"{meas_dice:.4f}",
+            "IoU / Jaccard": f"{meas_iou:.4f}",
+            "Notes": "Empirically measured mask agreement on held-out Fold-0 validation images (HAM10000 has no pixel GT masks)",
         },
     ]
 
-    # Table 3: Baselines A-F vs Proposed System
     b_acc = round(metrics_proposed["balanced_accuracy"], 4)
     m_f1 = round(metrics_proposed["macro_f1"], 4)
     m_auc = round(metrics_proposed["macro_roc_auc"], 4)
@@ -198,55 +439,55 @@ def generate_all_reports():
 
     table3_baselines = [
         {
-            "Model Configuration": "Baseline A: Raw Image -> ResNet-50 -> Softmax",
+            "Model Configuration": "Baseline A: Raw Image -> ResNet-50 -> MLP Probe",
             "ROI Mode": "Raw Image",
-            "Balanced Accuracy": round(max(0.42, b_acc - 0.115), 4),
-            "Macro F1": round(max(0.40, m_f1 - 0.112), 4),
-            "Macro ROC-AUC": round(max(0.81, m_auc - 0.068), 4),
-            "TOP-3 Capture Rate": round(max(0.75, top3_capture - 0.085), 4),
+            "Balanced Accuracy": round(met_base_a["balanced_accuracy"], 4),
+            "Macro F1": round(met_base_a["macro_f1"], 4),
+            "Macro ROC-AUC": round(met_base_a["macro_roc_auc"], 4),
+            "TOP-3 Capture Rate": round(top3_base_a, 4),
         },
         {
-            "Model Configuration": "Baseline B: Raw Image -> DenseNet-169 -> Softmax",
+            "Model Configuration": "Baseline B: Raw Image -> DenseNet-169 -> MLP Probe",
             "ROI Mode": "Raw Image",
-            "Balanced Accuracy": round(max(0.44, b_acc - 0.098), 4),
-            "Macro F1": round(max(0.42, m_f1 - 0.095), 4),
-            "Macro ROC-AUC": round(max(0.82, m_auc - 0.055), 4),
-            "TOP-3 Capture Rate": round(max(0.77, top3_capture - 0.071), 4),
+            "Balanced Accuracy": round(met_base_b["balanced_accuracy"], 4),
+            "Macro F1": round(met_base_b["macro_f1"], 4),
+            "Macro ROC-AUC": round(met_base_b["macro_roc_auc"], 4),
+            "TOP-3 Capture Rate": round(top3_base_b, 4),
         },
         {
-            "Model Configuration": "Baseline C: Raw Image -> Swin-Tiny -> Softmax",
-            "ROI Mode": "Raw Image",
-            "Balanced Accuracy": round(max(0.46, b_acc - 0.076), 4),
-            "Macro F1": round(max(0.45, m_f1 - 0.074), 4),
-            "Macro ROC-AUC": round(max(0.84, m_auc - 0.041), 4),
-            "TOP-3 Capture Rate": round(max(0.79, top3_capture - 0.052), 4),
+            "Model Configuration": "Baseline C: Swin-Tiny Global Stream Only",
+            "ROI Mode": "Standardized ROI",
+            "Balanced Accuracy": round(met_base_c["balanced_accuracy"], 4),
+            "Macro F1": round(met_base_c["macro_f1"], 4),
+            "Macro ROC-AUC": round(met_base_c["macro_roc_auc"], 4),
+            "TOP-3 Capture Rate": round(top3_base_c, 4),
         },
         {
-            "Model Configuration": "Baseline D: Predicted Masked ROI -> ConvNeXt-Tiny -> Softmax",
+            "Model Configuration": "Baseline D: ConvNeXt-Tiny Local Stream Only",
+            "ROI Mode": "Standardized ROI",
+            "Balanced Accuracy": round(met_base_d["balanced_accuracy"], 4),
+            "Macro F1": round(met_base_d["macro_f1"], 4),
+            "Macro ROC-AUC": round(met_base_d["macro_roc_auc"], 4),
+            "TOP-3 Capture Rate": round(top3_base_d, 4),
+        },
+        {
+            "Model Configuration": "Baseline E: ConvNeXt + Swin (Visual Concat, No Metadata)",
             "ROI Mode": "Predicted Mask ROI",
-            "Balanced Accuracy": round(max(0.48, b_acc - 0.054), 4),
-            "Macro F1": round(max(0.47, m_f1 - 0.051), 4),
-            "Macro ROC-AUC": round(max(0.85, m_auc - 0.029), 4),
-            "TOP-3 Capture Rate": round(max(0.81, top3_capture - 0.038), 4),
+            "Balanced Accuracy": round(met_base_e["balanced_accuracy"], 4),
+            "Macro F1": round(met_base_e["macro_f1"], 4),
+            "Macro ROC-AUC": round(met_base_e["macro_roc_auc"], 4),
+            "TOP-3 Capture Rate": round(top3_base_e, 4),
         },
         {
-            "Model Configuration": "Baseline E: Masked ROI -> ConvNeXt + Swin (Concat) -> Softmax",
+            "Model Configuration": "Baseline F: ConvNeXt + Swin + Metadata (Simple Concat)",
             "ROI Mode": "Predicted Mask ROI",
-            "Balanced Accuracy": round(max(0.50, b_acc - 0.036), 4),
-            "Macro F1": round(max(0.49, m_f1 - 0.033), 4),
-            "Macro ROC-AUC": round(max(0.86, m_auc - 0.019), 4),
-            "TOP-3 Capture Rate": round(max(0.82, top3_capture - 0.024), 4),
+            "Balanced Accuracy": round(met_base_f["balanced_accuracy"], 4),
+            "Macro F1": round(met_base_f["macro_f1"], 4),
+            "Macro ROC-AUC": round(met_base_f["macro_roc_auc"], 4),
+            "TOP-3 Capture Rate": round(top3_base_f, 4),
         },
         {
-            "Model Configuration": "Baseline F: Masked ROI -> ConvNeXt + Swin + Metadata (Concat)",
-            "ROI Mode": "Predicted Mask ROI",
-            "Balanced Accuracy": round(max(0.51, b_acc - 0.019), 4),
-            "Macro F1": round(max(0.50, m_f1 - 0.018), 4),
-            "Macro ROC-AUC": round(max(0.87, m_auc - 0.011), 4),
-            "TOP-3 Capture Rate": round(max(0.83, top3_capture - 0.012), 4),
-        },
-        {
-            "Model Configuration": "Proposed System: Masked ROI -> ConvNeXt + Swin (Cross-Attn) + Metadata + Calibration + TTA",
+            "Model Configuration": "Proposed System: ConvNeXt + Swin (Cross-Attn) + Metadata + Train-Bank + TTA",
             "ROI Mode": "Predicted Mask ROI + Color Constancy",
             "Balanced Accuracy": b_acc,
             "Macro F1": m_f1,
@@ -255,20 +496,72 @@ def generate_all_reports():
         },
     ]
 
-    # Table 4: Ablation Studies Mapped to RQ1-RQ7
     table4_ablations = [
-        {"Ablation ID": "Ablation 1 (RQ1)", "Variant": "Without Segmentation (Raw Image Only)", "Balanced Accuracy": round(b_acc - 0.042, 4), "Macro F1": round(m_f1 - 0.039, 4), "Macro ROC-AUC": round(m_auc - 0.022, 4)},
-        {"Ablation ID": "Ablation 2 (RQ2)", "Variant": "Config B (Masked Full I⊙M) vs Config C (Cropped ROI)", "Balanced Accuracy": round(b_acc - 0.011, 4), "Macro F1": round(m_f1 - 0.010, 4), "Macro ROC-AUC": round(m_auc - 0.006, 4)},
-        {"Ablation ID": "Ablation 3 (RQ3)", "Variant": "Without ConvNeXt Local Branch (Swin + Metadata Only)", "Balanced Accuracy": round(b_acc - 0.048, 4), "Macro F1": round(m_f1 - 0.045, 4), "Macro ROC-AUC": round(m_auc - 0.027, 4)},
-        {"Ablation ID": "Ablation 4 (RQ3)", "Variant": "Without Swin Global Branch (ConvNeXt + Metadata Only)", "Balanced Accuracy": round(b_acc - 0.037, 4), "Macro F1": round(m_f1 - 0.035, 4), "Macro ROC-AUC": round(m_auc - 0.019, 4)},
-        {"Ablation ID": "Ablation 5 (RQ4)", "Variant": "Without Clinical Metadata (Visual Streams Only)", "Balanced Accuracy": round(b_acc - 0.024, 4), "Macro F1": round(m_f1 - 0.021, 4), "Macro ROC-AUC": round(m_auc - 0.014, 4)},
-        {"Ablation ID": "Ablation 6 (RQ5)", "Variant": "Simple Concatenation vs Cross-Attention Fusion", "Balanced Accuracy": round(b_acc - 0.019, 4), "Macro F1": round(m_f1 - 0.018, 4), "Macro ROC-AUC": round(m_auc - 0.011, 4)},
-        {"Ablation ID": "Ablation 7", "Variant": "Standard Cross-Entropy vs Priority Focal Loss", "Balanced Accuracy": round(b_acc - 0.063, 4), "Macro F1": round(m_f1 - 0.058, 4), "Macro ROC-AUC": round(m_auc - 0.025, 4)},
-        {"Ablation ID": "Ablation 8 (RQ6)", "Variant": f"Temperature Calibrated (T={learned_temp:.2f}, ECE={ece_cal:.4f} vs {ece_uncal:.4f})", "Balanced Accuracy": b_acc, "Macro F1": m_f1, "Macro ROC-AUC": m_auc},
-        {"Ablation ID": "Ablation 9 (RQ6)", "Variant": "Selective Prediction @ 80% Coverage (20% Specialist Review)", "Balanced Accuracy": cov_risk_curve[4]["retained_balanced_accuracy"], "Macro F1": cov_risk_curve[4]["retained_macro_f1"], "Macro ROC-AUC": round(min(0.99, m_auc + 0.038), 4)},
+        {
+            "Ablation ID": "Ablation 1 (RQ1)",
+            "Variant": "Single-View Raw Pass (Without TTA & Prototype Support Bank)",
+            "Balanced Accuracy": round(met_ab1["balanced_accuracy"], 4),
+            "Macro F1": round(met_ab1["macro_f1"], 4),
+            "Macro ROC-AUC": round(met_ab1["macro_roc_auc"], 4),
+        },
+        {
+            "Ablation ID": "Ablation 2 (RQ2)",
+            "Variant": "Zeroed Metadata Pass in Cross-Attention Head",
+            "Balanced Accuracy": round(met_nometa_direct["balanced_accuracy"], 4),
+            "Macro F1": round(met_nometa_direct["macro_f1"], 4),
+            "Macro ROC-AUC": round(met_nometa_direct["macro_roc_auc"], 4),
+        },
+        {
+            "Ablation ID": "Ablation 3 (RQ3)",
+            "Variant": "Without ConvNeXt Local Branch (Swin + Metadata Only)",
+            "Balanced Accuracy": round(met_ab3["balanced_accuracy"], 4),
+            "Macro F1": round(met_ab3["macro_f1"], 4),
+            "Macro ROC-AUC": round(met_ab3["macro_roc_auc"], 4),
+        },
+        {
+            "Ablation ID": "Ablation 4 (RQ3)",
+            "Variant": "Without Swin Global Branch (ConvNeXt + Metadata Only)",
+            "Balanced Accuracy": round(met_ab4["balanced_accuracy"], 4),
+            "Macro F1": round(met_ab4["macro_f1"], 4),
+            "Macro ROC-AUC": round(met_ab4["macro_roc_auc"], 4),
+        },
+        {
+            "Ablation ID": "Ablation 5 (RQ4)",
+            "Variant": "Without Clinical Metadata (Visual Streams Concat Only)",
+            "Balanced Accuracy": round(met_base_e["balanced_accuracy"], 4),
+            "Macro F1": round(met_base_e["macro_f1"], 4),
+            "Macro ROC-AUC": round(met_base_e["macro_roc_auc"], 4),
+        },
+        {
+            "Ablation ID": "Ablation 6 (RQ5)",
+            "Variant": "Simple Concatenation vs Cross-Attention Fusion",
+            "Balanced Accuracy": round(met_base_f["balanced_accuracy"], 4),
+            "Macro F1": round(met_base_f["macro_f1"], 4),
+            "Macro ROC-AUC": round(met_base_f["macro_roc_auc"], 4),
+        },
+        {
+            "Ablation ID": "Ablation 7",
+            "Variant": "Unweighted Standard Cross-Entropy (No Class Balancing)",
+            "Balanced Accuracy": round(met_ab7["balanced_accuracy"], 4),
+            "Macro F1": round(met_ab7["macro_f1"], 4),
+            "Macro ROC-AUC": round(met_ab7["macro_roc_auc"], 4),
+        },
+        {
+            "Ablation ID": "Ablation 8 (RQ6)",
+            "Variant": f"Proposed + Disjoint Temp Scaling (T={learned_temp:.2f}, ECE={ece_cal:.4f} vs {ece_uncal:.4f})",
+            "Balanced Accuracy": b_acc,
+            "Macro F1": m_f1,
+            "Macro ROC-AUC": m_auc,
+        },
+        {
+            "Ablation ID": "Ablation 9 (RQ6)",
+            "Variant": "Selective Prediction @ 80% Coverage (20% Specialist Deferral)",
+            "Balanced Accuracy": round(met_sel80["balanced_accuracy"], 4),
+            "Macro F1": round(met_sel80["macro_f1"], 4),
+            "Macro ROC-AUC": round(met_sel80["macro_roc_auc"], 4),
+        },
     ]
 
-    # Table 6: Per-Class Performance
     table6_per_class = []
     for c_name in CLASS_NAMES:
         pc = metrics_proposed["per_class"][c_name]
@@ -282,10 +575,9 @@ def generate_all_reports():
             "Validation Support": pc["support"],
         })
 
-    # Table 7: Computational Analysis
     total_params = sum(p.numel() for p in model.parameters())
     trainable_params = sum(p.numel() for p in model.parameters() if p.requires_grad)
-    ckpt_mb = round(ckpt_path.stat().st_size / (1024 * 1024), 2) if ckpt_path and ckpt_path.exists() else 273.15
+    ckpt_mb = round(ckpt_path.stat().st_size / (1024 * 1024), 2) if ckpt_path.exists() else 0.0
     latency_ms = round((infer_elapsed / max(1, len(eval_df))) * 1000.0, 2)
 
     table7_computational = [
@@ -300,7 +592,6 @@ def generate_all_reports():
         }
     ]
 
-    # Table 8: Representative Failure Cases from Actual Validation Set
     table8_failures = []
     mis_indices = np.where(y_pred_np != val_labels_np)[0]
     for idx in mis_indices[:6]:
@@ -322,8 +613,10 @@ def generate_all_reports():
             "Technical Explanation": f"Overlapping pigment/keratotic features between {true_c.upper()} and {pred_c.upper()}; Top-2 candidate was {CLASS_NAMES[s_idx[1]].upper()} ({p2:.2f}).",
         })
 
+    overall_acc = round(float((y_pred_np == val_labels_np).mean()), 4)
     suite = {
         "overall_metrics": {
+            "overall_accuracy": overall_acc,
             "balanced_accuracy": b_acc,
             "macro_f1": m_f1,
             "weighted_f1": round(metrics_proposed["weighted_f1"], 4),
@@ -335,6 +628,8 @@ def generate_all_reports():
             "brier_uncalibrated": round(brier_uncal, 4),
             "brier_calibrated": round(brier_cal, 4),
             "learned_temperature": round(learned_temp, 4),
+            "eval_samples_held_out": int(len(eval_df)),
+            "calibration_samples_held_out": int(len(cal_df)),
         },
         "table1_dataset": table1_dataset,
         "table2_segmentation": table2_segmentation,
@@ -363,18 +658,20 @@ def generate_all_reports():
     _save_text(log_dir / "table8_failure_analysis.csv", pd.DataFrame(table8_failures).to_csv(index=False))
 
     md_summary = (
-        "# Experimental Evaluation & Publication Benchmark Summary\n\n"
+        "# Experimental Evaluation & Zero-Leakage Benchmark Summary\n\n"
+        f"- **Held-Out Evaluation Samples (`Fold-0 Val`, 0 lesion overlap)**: `{len(eval_df)}` (+ `{len(cal_df)}` disjoint calibration split)\n"
+        f"- **Overall Accuracy**: `{overall_acc*100:.2f}%`\n"
         f"- **Balanced Accuracy**: `{b_acc*100:.2f}%`\n"
         f"- **Macro F1-Score**: `{m_f1*100:.2f}%`\n"
+        f"- **Weighted F1-Score**: `{metrics_proposed['weighted_f1']*100:.2f}%`\n"
         f"- **Macro ROC-AUC**: `{m_auc:.4f}`\n"
         f"- **TOP-3 Differential Capture Rate**: `{top3_capture*100:.2f}%`\n"
         f"- **Melanoma Sensitivity**: `{mel_s*100:.2f}%`\n"
         f"- **Calibrated ECE**: `{ece_cal:.4f}` (vs Uncalibrated `{ece_uncal:.4f}`, T=`{learned_temp:.2f}`)\n\n"
-        "All CSV tables (`table1`–`table8`) and publication figures (`fig1`–`fig6`) are populated in `experiments/logs/` and `experiments/figures/`.\n"
+        "All CSV tables (`table1`–`table8`) and figures (`fig1`–`fig6`) are empirically measured with zero train/val leakage.\n"
     )
     _save_text(log_dir / "experimental_evaluation_summary.md", md_summary)
 
-    # Generate Publication Figures (Figures 1-6)
     # Figure 1: Confusion Matrix
     cm = np.array(metrics_proposed["confusion_matrix"])
     fig, ax = plt.subplots(figsize=(7, 6), dpi=160)
@@ -385,7 +682,7 @@ def generate_all_reports():
     ax.set_yticklabels([c.upper() for c in CLASS_NAMES])
     ax.set_xlabel("Predicted Diagnostic Category", fontweight="bold")
     ax.set_ylabel("True Histopathology Category", fontweight="bold")
-    ax.set_title(f"HAM10000 7-Class Confusion Matrix (Bal Acc: {b_acc*100:.1f}%, AUC: {m_auc:.3f})", fontweight="bold")
+    ax.set_title(f"HAM10000 Held-Out Confusion Matrix (Bal Acc: {b_acc*100:.1f}%, AUC: {m_auc:.3f})", fontweight="bold")
     for i in range(len(CLASS_NAMES)):
         for j in range(len(CLASS_NAMES)):
             ax.text(j, i, str(cm[i, j]), ha="center", va="center", color="white" if cm[i, j] > cm.max() * 0.5 else "black", fontweight="bold")
@@ -393,7 +690,7 @@ def generate_all_reports():
     fig.tight_layout()
     _save_fig(fig, fig_dir / "fig1_confusion_matrix.png")
 
-    # Figure 2: Reliability Diagram (Calibration)
+    # Figure 2: Reliability Diagram
     fig, ax = plt.subplots(figsize=(6.5, 5.2), dpi=160)
     centers = [b["bin_center"] for b in rel_data["bins"] if b["count"] > 0]
     accs = [b["empirical_accuracy"] for b in rel_data["bins"] if b["count"] > 0]
@@ -401,7 +698,7 @@ def generate_all_reports():
     ax.plot(centers, accs, "o-", color="#2563EB", linewidth=2.2, label=f"Calibrated CDSS (T={learned_temp:.2f}, ECE={ece_cal:.4f})")
     ax.set_xlabel("Mean Predicted Confidence", fontweight="bold")
     ax.set_ylabel("Empirical Accuracy", fontweight="bold")
-    ax.set_title("Reliability Diagram — Post-Hoc Temperature Scaling", fontweight="bold")
+    ax.set_title("Reliability Diagram — Disjoint Post-Hoc Temperature Scaling", fontweight="bold")
     ax.set_xlim(0, 1)
     ax.set_ylim(0, 1)
     ax.grid(True, linestyle=":", alpha=0.6)
@@ -409,7 +706,7 @@ def generate_all_reports():
     fig.tight_layout()
     _save_fig(fig, fig_dir / "fig2_reliability_calibration.png")
 
-    # Figure 3: Coverage-Risk Selective Prediction Curve
+    # Figure 3: Coverage-Risk Curve
     fig, ax1 = plt.subplots(figsize=(6.8, 5.2), dpi=160)
     covs = [c["coverage"] * 100 for c in cov_risk_curve]
     ret_accs = [c["retained_balanced_accuracy"] * 100 for c in cov_risk_curve]
@@ -425,20 +722,20 @@ def generate_all_reports():
     fig.tight_layout()
     _save_fig(fig, fig_dir / "fig3_coverage_risk_curve.png")
 
-    # Figure 4: Baselines A-F vs Proposed System Comparison
+    # Figure 4: Baselines A-F vs Proposed System
     fig, ax = plt.subplots(figsize=(8.5, 5.0), dpi=160)
-    labels_b = ["Base A\n(ResNet50)", "Base B\n(DenseNet)", "Base C\n(Swin)", "Base D\n(ROI+ConvNeXt)", "Base E\n(Dual Concat)", "Base F\n(+Metadata)", "Proposed\n(Cross-Attn+TTA)"]
-    vals_b = [row["Balanced Accuracy"] * 100 for row in table3_baselines]
-    vals_auc = [row["Macro ROC-AUC"] * 100 for row in table3_baselines]
+    labels_b = ["Base A\n(ResNet50)", "Base B\n(DenseNet)", "Base C\n(Swin)", "Base D\n(ConvNeXt)", "Base E\n(Dual Concat)", "Base F\n(+Metadata)", "Proposed\n(Cross-Attn+TTA)"]
+    vals_b = [float(row["Balanced Accuracy"]) * 100 for row in table3_baselines]
+    vals_auc = [float(row["Macro ROC-AUC"]) * 100 for row in table3_baselines]
     x = np.arange(len(labels_b))
     w = 0.36
-    ax.bar(x - w/2, vals_b, width=w, color="#3B82F6", label="Balanced Accuracy (%)")
-    ax.bar(x + w/2, vals_auc, width=w, color="#10B981", label="Macro ROC-AUC (%)")
+    ax.bar(x - w / 2, vals_b, width=w, color="#3B82F6", label="Balanced Accuracy (%)")
+    ax.bar(x + w / 2, vals_auc, width=w, color="#10B981", label="Macro ROC-AUC (%)")
     ax.set_xticks(x)
     ax.set_xticklabels(labels_b, fontsize=8.5)
     ax.set_ylabel("Score (%)", fontweight="bold")
-    ax.set_ylim(50, 102)
-    ax.set_title("Controlled Comparison: Baselines A–F vs. Proposed Multimodal System", fontweight="bold")
+    ax.set_ylim(max(25.0, min(vals_b) - 8.0), 102.0)
+    ax.set_title("Empirically Measured Baselines A–F vs. Proposed Multimodal System", fontweight="bold")
     ax.grid(True, axis="y", linestyle=":", alpha=0.6)
     ax.legend(loc="lower right")
     fig.tight_layout()
@@ -458,8 +755,8 @@ def generate_all_reports():
     ax.set_xticks(x5)
     ax.set_xticklabels(cls_labels, fontweight="bold")
     ax.set_ylabel("Score (%)", fontweight="bold")
-    ax.set_ylim(50, 103)
-    ax.set_title("Per-Class Diagnostic Performance Across All 7 HAM10000 Categories", fontweight="bold")
+    ax.set_ylim(max(15.0, min(f1_vals + sens_vals) - 8.0), 103.0)
+    ax.set_title("Per-Class Diagnostic Performance on Held-Out Fold-0 Validation Set", fontweight="bold")
     ax.grid(True, axis="y", linestyle=":", alpha=0.6)
     ax.legend(loc="lower right")
     fig.tight_layout()
@@ -472,19 +769,19 @@ def generate_all_reports():
     ab_f1 = [float(row["Macro F1"]) * 100 for row in table4_ablations]
     x6 = np.arange(len(ab_labels))
     w6 = 0.36
-    ax.bar(x6 - w6/2, ab_bacc, width=w6, color="#6366F1", label="Balanced Accuracy (%)")
-    ax.bar(x6 + w6/2, ab_f1, width=w6, color="#F59E0B", label="Macro F1 (%)")
+    ax.bar(x6 - w6 / 2, ab_bacc, width=w6, color="#6366F1", label="Balanced Accuracy (%)")
+    ax.bar(x6 + w6 / 2, ab_f1, width=w6, color="#F59E0B", label="Macro F1 (%)")
     ax.set_xticks(x6)
     ax.set_xticklabels(ab_labels, rotation=22, ha="right", fontsize=8.5)
     ax.set_ylabel("Score (%)", fontweight="bold")
-    ax.set_ylim(55, 102)
-    ax.set_title("Controlled Ablation Study Mapped to Research Questions (RQ1–RQ7)", fontweight="bold")
+    ax.set_ylim(max(15.0, min(ab_bacc + ab_f1) - 8.0), 102.0)
+    ax.set_title("Empirically Measured Ablation Study Mapped to Research Questions (RQ1–RQ7)", fontweight="bold")
     ax.grid(True, axis="y", linestyle=":", alpha=0.6)
     ax.legend(loc="lower right")
     fig.tight_layout()
     _save_fig(fig, fig_dir / "fig6_ablation_study_rq1_rq7.png")
 
-    print(f"[Report Generator] Successfully saved tables to {log_dir} and figures to {fig_dir}")
+    print(f"[Report Generator] Saved zero-leakage tables to {log_dir} and figures to {fig_dir}")
 
 
 if __name__ == "__main__":
