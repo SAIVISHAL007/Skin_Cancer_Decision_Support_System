@@ -1,0 +1,112 @@
+{
+  "multidomain_9class": {
+    "balanced_accuracy": 0.6911821362932079,
+    "macro_f1": 0.6744164339167915,
+    "macro_roc_auc": 0.9551776549341712,
+    "per_class": {
+      "ak": {
+        "sensitivity": 0.701195219123506,
+        "specificity": 0.9841729826125725,
+        "precision": 0.7125506072874493,
+        "support": 251
+      },
+      "bcc": {
+        "sensitivity": 0.75,
+        "specificity": 0.9678845706306726,
+        "precision": 0.7051282051282052,
+        "support": 440
+      },
+      "bkl": {
+        "sensitivity": 0.672,
+        "specificity": 0.9692801467216873,
+        "precision": 0.6528497409326425,
+        "support": 375
+      },
+      "df": {
+        "sensitivity": 0.64,
+        "specificity": 0.9918489918489919,
+        "precision": 0.5581395348837209,
+        "support": 75
+      },
+      "mel": {
+        "sensitivity": 0.6836734693877551,
+        "specificity": 0.9177980745494939,
+        "precision": 0.5847880299251871,
+        "support": 686
+      },
+      "nv": {
+        "sensitivity": 0.8194774346793349,
+        "specificity": 0.9335106382978723,
+        "precision": 0.9078947368421053,
+        "support": 2105
+      },
+      "vasc": {
+        "sensitivity": 0.6137931034482759,
+        "specificity": 0.9832317073170732,
+        "precision": 0.536144578313253,
+        "support": 145
+      },
+      "scc": {
+        "sensitivity": 0.5625,
+        "specificity": 0.9823028184400262,
+        "precision": 0.5263157894736842,
+        "support": 160
+      },
+      "rash": {
+        "sensitivity": 0.778,
+        "specificity": 0.9712060420108567,
+        "precision": 0.761252446183953,
+        "support": 500
+      }
+    }
+  },
+  "ham10000_7class_equiv": {
+    "balanced_accuracy": 0.718481587655483,
+    "macro_f1": 0.7051071341786525,
+    "macro_roc_auc": 0.9661365119419957,
+    "per_class": {
+      "akiec": {
+        "sensitivity": 0.5,
+        "specificity": 0.9896211728074727,
+        "precision": 0.6363636363636364,
+        "support": 70
+      },
+      "bcc": {
+        "sensitivity": 0.8113207547169812,
+        "specificity": 0.9793759915388683,
+        "precision": 0.688,
+        "support": 106
+      },
+      "bkl": {
+        "sensitivity": 0.7342342342342343,
+        "specificity": 0.9554929577464789,
+        "precision": 0.6735537190082644,
+        "support": 222
+      },
+      "df": {
+        "sensitivity": 0.6666666666666666,
+        "specificity": 0.994931576279777,
+        "precision": 0.6153846153846154,
+        "support": 24
+      },
+      "mel": {
+        "sensitivity": 0.6470588235294118,
+        "specificity": 0.9054054054054054,
+        "precision": 0.45980707395498394,
+        "support": 221
+      },
+      "nv": {
+        "sensitivity": 0.8700906344410876,
+        "specificity": 0.912332838038633,
+        "precision": 0.9512799339388934,
+        "support": 1324
+      },
+      "vasc": {
+        "sensitivity": 0.8,
+        "specificity": 0.9984748347737672,
+        "precision": 0.8888888888888888,
+        "support": 30
+      }
+    }
+  }
+}

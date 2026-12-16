@@ -12,8 +12,10 @@ import numpy as np
 import torch
 
 from src.classification.model import SkinCancerCDSSModel
+from src.classification.convnext384_model import ConvNeXt384MultimodalModel, ConvNeXt384EnsembleModel
 from src.data.transforms import get_val_transforms, preprocess_clinical_image
 from src.data.ham10000_dataset import CLASS_NAMES, LOCALIZATION_CAT, SEX_CAT
+from src.data.multidomain_dataset import MULTIDOMAIN_CLASSES
 from src.uncertainty.mc_dropout import MCDropoutEstimator
 from src.uncertainty.abstain import ClinicalAbstainPolicy
 from src.uncertainty.clinical_differential import (
@@ -49,16 +51,24 @@ class CDSSInferenceService:
         self.project_root = project_root or Path(__file__).resolve().parent.parent
         self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         self.val_transforms = get_val_transforms(img_size=(224, 224))
-        self.model: Optional[SkinCancerCDSSModel] = None
+        self.model: Optional[Any] = None
         self.unc_estimator: Optional[MCDropoutEstimator] = None
         self.gradcam_engine: Optional[GradCAM] = None
         self.scorecam_engine: Optional[ScoreCAM] = None
         self.abstain_policy = ClinicalAbstainPolicy(min_confidence_threshold=0.48, max_entropy_threshold=1.45)
         self.has_trained_ckpt = False
+        self.visual_only = False
         self._loaded_mtime = -1.0
 
     def ensure_loaded(self):
         candidates = [
+            self.project_root / "experiments/checkpoints/best_swin384_v26_visual.pt",
+            self.project_root / "experiments/checkpoints/best_convnext384_v25_visual.pt",
+            self.project_root / "experiments/checkpoints/best_convnext384_v24_visual.pt",
+            self.project_root / "experiments/checkpoints/best_convnext384_v23.pt",
+            self.project_root / "experiments/checkpoints/best_convnext384_v3.pt",
+            self.project_root / "experiments/checkpoints/best_cdss_multidomain_9class_s2.pt",
+            self.project_root / "experiments/checkpoints/best_cdss_multidomain_9class.pt",
             self.project_root / "experiments/checkpoints/best_cdss_model_fold0.pt",
             self.project_root / "experiments/checkpoints/best_model.pt",
         ]
@@ -69,14 +79,89 @@ class CDSSInferenceService:
             return
 
         has_ckpt = ckpt_path is not None and ckpt_path.exists()
-        self.model = SkinCancerCDSSModel(
-            num_classes=7,
-            pretrained=(not has_ckpt),
-            enable_segmentation=True,
-            use_cross_attention=True,
-        )
+        num_classes = 7
+        class_names = list(CLASS_NAMES)
+        checkpoint = None
+        arch = "dual_224"
         if has_ckpt:
             checkpoint = torch.load(ckpt_path, map_location=self.device, weights_only=False)
+            state = checkpoint["model_state_dict"] if "model_state_dict" in checkpoint else checkpoint
+            arch = str(checkpoint.get("arch", "dual_224"))
+            inferred_n = state["support_targets"].shape[1] if "support_targets" in state else 7
+            num_classes = int(checkpoint.get("num_classes", inferred_n))
+            class_names = list(
+                checkpoint.get("class_names", MULTIDOMAIN_CLASSES if num_classes == 9 else CLASS_NAMES)
+            )
+
+        self.class_names = class_names
+        self.arch = arch
+        self.visual_only = bool(checkpoint.get("visual_only", False)) if checkpoint is not None else False
+        if arch == "convnext384_multimodal":
+            self.val_transforms = get_val_transforms(img_size=(384, 384))
+            v26_path = self.project_root / "experiments/checkpoints/best_swin384_v26_visual.pt"
+            v25_path = self.project_root / "experiments/checkpoints/best_convnext384_v25_visual.pt"
+            v24_path = self.project_root / "experiments/checkpoints/best_convnext384_v24_visual.pt"
+            v22_path = self.project_root / "experiments/checkpoints/best_convnext384_v3.pt"
+            v23_path = self.project_root / "experiments/checkpoints/best_convnext384_v23.pt"
+            loaded_model: Any
+            if v25_path.exists() and v26_path.exists() and ckpt_path in {v25_path, v26_path}:
+                c25 = torch.load(v25_path, map_location=self.device, weights_only=False)
+                c26 = torch.load(v26_path, map_location=self.device, weights_only=False)
+                m25 = ConvNeXt384MultimodalModel(
+                    num_classes=num_classes,
+                    pretrained=False,
+                    backbone_name=str(c25.get("backbone_name", "convnext_small.fb_in22k_ft_in1k_384")),
+                )
+                m26 = ConvNeXt384MultimodalModel(
+                    num_classes=num_classes,
+                    pretrained=False,
+                    backbone_name=str(c26.get("backbone_name", "swin_base_patch4_window12_384")),
+                )
+                m25.load_state_dict(c25["model_state_dict"], strict=True)
+                m26.load_state_dict(c26["model_state_dict"], strict=True)
+                loaded_model = ConvNeXt384EnsembleModel(m25, m26, w_primary=0.50)
+                self.visual_only = True
+                self.has_trained_ckpt = True
+                self._loaded_mtime = mtime
+                checkpoint = None
+            elif ckpt_path is not None and ckpt_path in {v24_path, v25_path} and checkpoint is not None:
+                loaded_model = ConvNeXt384MultimodalModel(
+                    num_classes=num_classes,
+                    pretrained=False,
+                    backbone_name=str(checkpoint.get("backbone_name", "convnext_small.fb_in22k_ft_in1k_384")),
+                )
+                loaded_model.load_state_dict(checkpoint["model_state_dict"], strict=True)
+                self.visual_only = bool(checkpoint.get("visual_only", True))
+                self.has_trained_ckpt = True
+                self._loaded_mtime = mtime
+                checkpoint = None
+            elif v22_path.exists() and v23_path.exists() and checkpoint is not None:
+                c22 = torch.load(v22_path, map_location=self.device, weights_only=False)
+                c23 = torch.load(v23_path, map_location=self.device, weights_only=False)
+                m22 = ConvNeXt384MultimodalModel(num_classes=num_classes, pretrained=False)
+                m23 = ConvNeXt384MultimodalModel(num_classes=num_classes, pretrained=False)
+                m22.load_state_dict(c22["model_state_dict"], strict=True)
+                m23.load_state_dict(c23["model_state_dict"], strict=True)
+                loaded_model = ConvNeXt384EnsembleModel(m22, m23, w_primary=0.65)
+                self.has_trained_ckpt = True
+                self._loaded_mtime = mtime
+                checkpoint = None  # already loaded both weights strictly
+            else:
+                loaded_model = ConvNeXt384MultimodalModel(num_classes=num_classes, pretrained=False)
+            self.model = loaded_model
+            cam_layer = loaded_model.backbone.stages[-1]
+        else:
+            self.val_transforms = get_val_transforms(img_size=(224, 224))
+            dual_model = SkinCancerCDSSModel(
+                num_classes=num_classes,
+                pretrained=(not has_ckpt),
+                enable_segmentation=True,
+                use_cross_attention=True,
+            )
+            self.model = dual_model
+            cam_layer = dual_model.convnext.model.stages[-1]
+
+        if has_ckpt and checkpoint is not None:
             state = checkpoint["model_state_dict"] if "model_state_dict" in checkpoint else checkpoint
             self.model.load_state_dict(state, strict=False)
             self.has_trained_ckpt = True
@@ -85,8 +170,8 @@ class CDSSInferenceService:
         self.model.to(self.device)
         self.model.eval()
         self.unc_estimator = MCDropoutEstimator(self.model, n_samples=10)
-        self.gradcam_engine = GradCAM(self.model, self.model.convnext.model.stages[-1])
-        self.scorecam_engine = ScoreCAM(self.model, self.model.convnext.model.stages[-1], max_channels=12)
+        self.gradcam_engine = GradCAM(self.model, cam_layer)
+        self.scorecam_engine = ScoreCAM(self.model, cam_layer, max_channels=12)
 
     def encode_metadata(self, age: float = 55.0, sex: str = "unknown", localization: str = "unknown") -> torch.Tensor:
         norm_age = np.array([float(np.clip(age, 1.0, 100.0)) / 100.0], dtype=np.float32).reshape(1, 1)
@@ -119,17 +204,24 @@ class CDSSInferenceService:
         assert self.gradcam_engine is not None, "GradCAM engine failed to initialize"
         assert self.scorecam_engine is not None, "ScoreCAM engine failed to initialize"
         meta_tensor = self.encode_metadata(age, sex, localization)
+        if getattr(self, "visual_only", False):
+            meta_tensor = torch.zeros_like(meta_tensor)
 
         # Stage 1 & 2: Segmentation & Mask-Conditioned ROI
         init_tensor = self.val_transforms(image=orig_np)["image"].unsqueeze(0).to(self.device)
-        with torch.no_grad():
-            init_out = self.model(init_tensor, meta_tensor, return_segmentation=True)
-            raw_mask_probs = init_out["mask_probs"][0, 0].cpu().numpy()
+        if getattr(self, "arch", "dual_224") == "convnext384_multimodal":
+            raw_mask_probs = None
+            seg_has_trained = False
+        else:
+            with torch.no_grad():
+                init_out = self.model(init_tensor, meta_tensor, return_segmentation=True)
+                raw_mask_probs = init_out["mask_probs"][0, 0].cpu().numpy()
+            seg_has_trained = self.has_trained_ckpt
 
         seg_data = run_segmentation_inference(
             orig_np,
             raw_mask_probs=raw_mask_probs,
-            has_trained_seg=self.has_trained_ckpt,
+            has_trained_seg=seg_has_trained,
             roi_mode="crop" if enable_roi_crop else "masked_full",
         )
         mask_probs = seg_data["segmentation_mask"].astype(np.float32)
@@ -156,11 +248,12 @@ class CDSSInferenceService:
         else:
             raw_probs = tta_orig["probs"][0].cpu().numpy()
 
+        active_classes = getattr(self, "class_names", list(CLASS_NAMES))
         biomarkers = compute_dermoscopic_biomarkers(orig_np, mask_probs, check_face=is_custom_upload)
         cal_probs, clinical_analysis = calibrate_clinical_probabilities(
             raw_probs,
             biomarkers,
-            CLASS_NAMES,
+            active_classes,
             is_custom_upload=is_custom_upload,
             filename=filename,
             localization=localization,
@@ -169,7 +262,7 @@ class CDSSInferenceService:
         # Uncertainty & Specialist Review Flag
         unc_mc = self.unc_estimator.estimate_uncertainty(img_tensor, meta_tensor)
         epistemic_var = float(unc_mc["epistemic_uncertainty"][0].cpu().item())
-        point_unc = compute_pointwise_uncertainty(cal_probs, CLASS_NAMES)
+        point_unc = compute_pointwise_uncertainty(cal_probs, active_classes)
         review_flag = evaluate_specialist_review_flag(
             p_top1=point_unc["p_top1"],
             margin_12=point_unc["margin_12"],

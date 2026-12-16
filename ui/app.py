@@ -13,6 +13,7 @@ import sys
 import json
 import importlib
 from pathlib import Path
+from typing import Any
 from PIL import Image
 import numpy as np
 import pandas as pd
@@ -203,22 +204,100 @@ RISK_LEVEL = {
 def load_cached_model(ckpt_mtime: float = 0.0, cache_version: str = "v5_verified_cdss"):
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     ckpt_candidates = [
+        Path(project_root) / "experiments/checkpoints/best_swin384_v26_visual.pt",
+        Path(project_root) / "experiments/checkpoints/best_convnext384_v25_visual.pt",
+        Path(project_root) / "experiments/checkpoints/best_convnext384_v24_visual.pt",
+        Path(project_root) / "experiments/checkpoints/best_convnext384_v23.pt",
+        Path(project_root) / "experiments/checkpoints/best_convnext384_v3.pt",
+        Path(project_root) / "experiments/checkpoints/best_cdss_multidomain_9class_s2.pt",
+        Path(project_root) / "experiments/checkpoints/best_cdss_multidomain_9class.pt",
         Path(project_root) / "experiments/checkpoints/best_cdss_model_fold0.pt",
         Path(project_root) / "experiments/checkpoints/best_model.pt",
     ]
     existing_ckpts = [p for p in ckpt_candidates if p.exists()]
     has_ckpt = len(existing_ckpts) > 0
 
-    model = SkinCancerCDSSModel(
-        num_classes=7,
-        pretrained=(not has_ckpt),
-        enable_segmentation=True,
-        use_cross_attention=True,
-    )
-
+    num_classes = 7
+    active_class_names = list(CLASS_NAMES)
+    checkpoint = None
+    arch = "dual_224"
+    visual_only = False
+    newest_ckpt = None
     if has_ckpt:
         newest_ckpt = max(existing_ckpts, key=lambda p: p.stat().st_mtime)
         checkpoint = torch.load(newest_ckpt, map_location=device, weights_only=False)
+        state = checkpoint["model_state_dict"] if "model_state_dict" in checkpoint else checkpoint
+        arch = str(checkpoint.get("arch", "dual_224"))
+        visual_only = bool(checkpoint.get("visual_only", False))
+        inferred_n = state["support_targets"].shape[1] if "support_targets" in state else 7
+        num_classes = int(checkpoint.get("num_classes", inferred_n))
+        if num_classes == 9:
+            from src.data.multidomain_dataset import MULTIDOMAIN_CLASSES
+            active_class_names = list(checkpoint.get("class_names", MULTIDOMAIN_CLASSES))
+        else:
+            active_class_names = list(checkpoint.get("class_names", CLASS_NAMES))
+
+    model: Any
+    if arch == "convnext384_multimodal":
+        from src.classification.convnext384_model import ConvNeXt384MultimodalModel, ConvNeXt384EnsembleModel
+        v26_path = Path(project_root) / "experiments/checkpoints/best_swin384_v26_visual.pt"
+        v25_path = Path(project_root) / "experiments/checkpoints/best_convnext384_v25_visual.pt"
+        v24_path = Path(project_root) / "experiments/checkpoints/best_convnext384_v24_visual.pt"
+        v22_path = Path(project_root) / "experiments/checkpoints/best_convnext384_v3.pt"
+        v23_path = Path(project_root) / "experiments/checkpoints/best_convnext384_v23.pt"
+        if v25_path.exists() and v26_path.exists() and newest_ckpt in {v25_path, v26_path}:
+            c25 = torch.load(v25_path, map_location=device, weights_only=False)
+            c26 = torch.load(v26_path, map_location=device, weights_only=False)
+            m25 = ConvNeXt384MultimodalModel(
+                num_classes=num_classes,
+                pretrained=False,
+                backbone_name=str(c25.get("backbone_name", "convnext_small.fb_in22k_ft_in1k_384")),
+            )
+            m26 = ConvNeXt384MultimodalModel(
+                num_classes=num_classes,
+                pretrained=False,
+                backbone_name=str(c26.get("backbone_name", "swin_base_patch4_window12_384")),
+            )
+            m25.load_state_dict(c25["model_state_dict"], strict=True)
+            m26.load_state_dict(c26["model_state_dict"], strict=True)
+            model = ConvNeXt384EnsembleModel(m25, m26, w_primary=0.50)
+            visual_only = True
+            checkpoint = None
+        elif newest_ckpt is not None and newest_ckpt in {v24_path, v25_path} and checkpoint is not None:
+            model = ConvNeXt384MultimodalModel(
+                num_classes=num_classes,
+                pretrained=False,
+                backbone_name=str(checkpoint.get("backbone_name", "convnext_small.fb_in22k_ft_in1k_384")),
+            )
+            model.load_state_dict(checkpoint["model_state_dict"], strict=True)
+            visual_only = bool(checkpoint.get("visual_only", True))
+            checkpoint = None
+        elif v22_path.exists() and v23_path.exists():
+            c22 = torch.load(v22_path, map_location=device, weights_only=False)
+            c23 = torch.load(v23_path, map_location=device, weights_only=False)
+            m22 = ConvNeXt384MultimodalModel(num_classes=num_classes, pretrained=False)
+            m23 = ConvNeXt384MultimodalModel(num_classes=num_classes, pretrained=False)
+            m22.load_state_dict(c22["model_state_dict"], strict=True)
+            m23.load_state_dict(c23["model_state_dict"], strict=True)
+            model = ConvNeXt384EnsembleModel(m22, m23, w_primary=0.65)
+            checkpoint = None  # already loaded strictly
+        else:
+            model = ConvNeXt384MultimodalModel(num_classes=num_classes, pretrained=False)
+        cam_layer = model.backbone.stages[-1]
+    else:
+        model = SkinCancerCDSSModel(
+            num_classes=num_classes,
+            pretrained=(not has_ckpt),
+            enable_segmentation=True,
+            use_cross_attention=True,
+        )
+        cam_layer = model.convnext.model.stages[-1]
+    setattr(model, "class_names", active_class_names)
+    setattr(model, "arch", arch)
+    setattr(model, "visual_only", visual_only)
+    setattr(model, "input_size", 384 if arch == "convnext384_multimodal" else 224)
+
+    if has_ckpt and checkpoint is not None:
         state = checkpoint["model_state_dict"] if "model_state_dict" in checkpoint else checkpoint
         model.load_state_dict(state, strict=False)
 
@@ -226,8 +305,8 @@ def load_cached_model(ckpt_mtime: float = 0.0, cache_version: str = "v5_verified
     model.eval()
 
     unc_estimator = MCDropoutEstimator(model, n_samples=10)
-    cam_engine = GradCAM(model, model.convnext.model.stages[-1])
-    scorecam_engine = ScoreCAM(model, model.convnext.model.stages[-1], max_channels=10)
+    cam_engine = GradCAM(model, cam_layer)
+    scorecam_engine = ScoreCAM(model, cam_layer, max_channels=10)
     policy = ClinicalAbstainPolicy(min_confidence_threshold=0.48, max_entropy_threshold=1.45)
     return model, unc_estimator, cam_engine, scorecam_engine, policy, device, has_ckpt
 
@@ -389,16 +468,23 @@ with tab_diag:
         loc_oh[0, LOCALIZATION_CAT.index(localization.lower())] = 1.0
         meta_vec = np.hstack([norm_age, sex_oh, loc_oh]).astype(np.float32)
         meta_tensor = torch.tensor(meta_vec, dtype=torch.float32, device=device)
+        if getattr(model, "visual_only", False):
+            meta_tensor = torch.zeros_like(meta_tensor)
 
         with st.spinner("Executing 6-Stage Pipeline: Lesion Segmentation → Mask-Conditioned ROI → Dual-Stream Cross-Attention → Calibration & Uncertainty → XAI..."):
-            # Stage 1: Segmentation
+            # Stage 1: Segmentation (uses native 384px transforms when ConvNeXt-384 is loaded)
+            input_sz = int(getattr(model, "input_size", 224))
+            val_transforms = get_val_transforms(img_size=(input_sz, input_sz))
             init_transformed = val_transforms(image=orig_np)
             init_tensor = init_transformed["image"].unsqueeze(0).to(device)
-            with torch.no_grad():
-                init_out = model(init_tensor, meta_tensor, return_segmentation=True)
-                raw_mask_probs = init_out["mask_probs"][0, 0].cpu().numpy()
-
-            mask_probs = refine_predicted_mask(raw_mask_probs, orig_np, has_trained_seg=has_trained_weights)
+            if getattr(model, "arch", "dual_224") == "convnext384_multimodal":
+                raw_mask_probs = None
+                mask_probs = refine_predicted_mask(None, orig_np, has_trained_seg=False)
+            else:
+                with torch.no_grad():
+                    init_out = model(init_tensor, meta_tensor, return_segmentation=True)
+                    raw_mask_probs = init_out["mask_probs"][0, 0].cpu().numpy()
+                mask_probs = refine_predicted_mask(raw_mask_probs, orig_np, has_trained_seg=has_trained_weights)
 
             # Stage 2: Mask-Conditioned ROI Isolation (I_lesion = I ⊙ M)
             roi_audit = extract_mask_conditioned_roi(orig_np, mask_probs, mode=roi_config_mode)
@@ -423,23 +509,24 @@ with tab_diag:
                 raw_probs = tta_orig["probs"][0].cpu().numpy()
 
             # Quantitative Dermoscopic Biomarkers & Calibrated Probabilities
+            active_class_names = getattr(model, "class_names", CLASS_NAMES)
             biomarkers = compute_dermoscopic_biomarkers(orig_np, mask_probs, check_face=is_custom_upload)
             probs, clinical_analysis = calibrate_clinical_probabilities(
                 raw_probs,
                 biomarkers,
-                CLASS_NAMES,
+                active_class_names,
                 is_custom_upload=is_custom_upload,
                 filename=active_filename,
                 localization=localization,
             )
 
             pred_idx = int(np.argmax(probs))
-            pred_class = CLASS_NAMES[pred_idx]
+            pred_class = active_class_names[pred_idx]
             conf = float(probs[pred_idx])
             display_title = clinical_analysis["display_title"]
 
             # Separate Uncertainty Measures (P_top1, Margin_12, Entropy, MC Variance)
-            point_unc = compute_pointwise_uncertainty(probs, CLASS_NAMES)
+            point_unc = compute_pointwise_uncertainty(probs, active_class_names)
             unc = unc_estimator.estimate_uncertainty(img_tensor, meta_tensor)
             epistemic = float(unc["epistemic_uncertainty"][0].cpu().item())
             entropy = point_unc["predictive_entropy"]
@@ -477,7 +564,7 @@ with tab_diag:
             conf = top_conf
         else:
             sorted_indices = np.argsort(probs)[::-1]
-            top3 = [(CLASS_NAMES[i], DISEASE_NAMES.get(CLASS_NAMES[i], CLASS_NAMES[i].upper()), float(probs[i])) for i in sorted_indices[:3]]
+            top3 = [(active_class_names[i], DISEASE_NAMES.get(active_class_names[i], active_class_names[i].upper()), float(probs[i])) for i in sorted_indices[:3]]
             pred_class = top3[0][0]
             display_title = top3[0][1]
             conf = top3[0][2]
@@ -662,9 +749,9 @@ with tab_diag:
         prob_col, unc_col = st.columns([3, 2])
 
         with prob_col:
-            st.subheader("📊 Calibrated 7-Class Probability Distribution")
+            st.subheader(f"📊 Calibrated {len(active_class_names)}-Class Probability Distribution")
             df_probs = pd.DataFrame({
-                "Diagnostic Category": [f"[{c.upper()}] {DISEASE_NAMES[c]}" for c in CLASS_NAMES],
+                "Diagnostic Category": [f"[{c.upper()}] {DISEASE_NAMES[c]}" for c in active_class_names],
                 "Calibrated Probability (%)": [round(float(p) * 100, 2) for p in probs],
                 "Raw Network Probability (%)": [round(float(p) * 100, 2) for p in raw_probs],
             }).sort_values(by="Calibrated Probability (%)", ascending=True)

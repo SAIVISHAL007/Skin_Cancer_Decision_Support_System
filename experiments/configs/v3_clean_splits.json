@@ -1,0 +1,71 @@
+{
+  "total_images": 18847,
+  "train_images": 14419,
+  "val_images": 4428,
+  "image_id_overlap": 0,
+  "group_id_overlap": 0,
+  "by_dataset": {
+    "derm7pt": {
+      "train": 806,
+      "val": 1168
+    },
+    "fitzpatrick17k": {
+      "train": 2000,
+      "val": 500
+    },
+    "ham10000": {
+      "train": 8018,
+      "val": 1997
+    },
+    "isic_9class": {
+      "train": 721,
+      "val": 44
+    },
+    "isic_rare": {
+      "train": 1036,
+      "val": 259
+    },
+    "pad_ufes_20": {
+      "train": 1838,
+      "val": 460
+    }
+  },
+  "by_class": {
+    "ak": {
+      "train": 1081,
+      "val": 276
+    },
+    "bcc": {
+      "train": 1122,
+      "val": 321
+    },
+    "bkl": {
+      "train": 1113,
+      "val": 361
+    },
+    "df": {
+      "train": 419,
+      "val": 138
+    },
+    "mel": {
+      "train": 1552,
+      "val": 571
+    },
+    "nv": {
+      "train": 6369,
+      "val": 2027
+    },
+    "rash": {
+      "train": 2000,
+      "val": 500
+    },
+    "scc": {
+      "train": 633,
+      "val": 164
+    },
+    "vasc": {
+      "train": 130,
+      "val": 70
+    }
+  }
+}

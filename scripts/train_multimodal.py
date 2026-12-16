@@ -10,7 +10,7 @@ import logging
 import argparse
 import warnings
 from pathlib import Path
-from typing import Dict, Any
+from typing import Dict, Any, Sequence
 
 warnings.filterwarnings("ignore")
 
@@ -26,6 +26,7 @@ from torch.utils.data import DataLoader, WeightedRandomSampler
 from tqdm import tqdm
 
 from src.data.ham10000_dataset import HAM10000Dataset, CLASS_NAMES, CLASS_TO_IDX
+from src.data.multidomain_dataset import MultiDomainSkinDataset, MULTIDOMAIN_CLASSES, MULTIDOMAIN_TO_IDX
 from src.data.transforms import get_train_transforms, get_val_transforms
 from src.classification.model import SkinCancerCDSSModel
 from src.classification.losses import FocalLoss
@@ -35,23 +36,40 @@ from src.evaluation.metrics import evaluate_classification_predictions
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger(__name__)
 
-def create_malignancy_boosted_sampler(df: pd.DataFrame, samples_per_epoch: int = 3200) -> WeightedRandomSampler:
+def create_malignancy_boosted_sampler(
+    df: pd.DataFrame,
+    samples_per_epoch: int = 3200,
+    class_names: Sequence[str] = CLASS_NAMES,
+    class_to_idx: Dict[str, int] = CLASS_TO_IDX,
+    domain_balanced: bool = False,
+) -> WeightedRandomSampler:
     """
-    Creates a tempered class-balanced WeightedRandomSampler (power=0.74) with a 1.25x priority boost
-    on malignant / pre-malignant categories (akiec, bcc, mel). Tempered weighting achieves strong
-    minority-class sensitivity without causing rare benign classes (df, vasc) to saturate OOD inputs.
+    Creates a tempered class-balanced WeightedRandomSampler (power=0.74) with priority boost
+    on malignant / pre-malignant categories. When domain_balanced=True, also applies
+    inverse-sqrt dataset weighting so smaller clinical datasets (PAD-UFES-20, ISIC-9,
+    Derm7pt) contribute fairly alongside HAM10000 and Fitzpatrick17k.
     """
-    labels = df["dx"].map(CLASS_TO_IDX).values
-    class_counts = np.bincount(labels, minlength=len(CLASS_NAMES)).astype(np.float64)
+    labels = df["dx"].map(class_to_idx).values
+    class_counts = np.bincount(labels, minlength=len(class_names)).astype(np.float64)
     class_weights = np.power(1.0 / np.maximum(class_counts, 1.0), 0.74)
 
-    for cancer_cls in ["akiec", "bcc", "mel"]:
-        c_idx = CLASS_TO_IDX[cancer_cls]
-        class_weights[c_idx] *= 1.25
+    for cancer_cls in ["akiec", "ak", "bcc", "mel"]:
+        if cancer_cls in class_to_idx:
+            class_weights[class_to_idx[cancer_cls]] *= 1.25
+    if "scc" in class_to_idx:
+        class_weights[class_to_idx["scc"]] *= 1.45
+    if "rash" in class_to_idx:
+        class_weights[class_to_idx["rash"]] *= 0.85
 
     sample_weights = class_weights[labels]
+    if domain_balanced and "dataset" in df.columns:
+        ds_counts = df["dataset"].value_counts().to_dict()
+        ds_w = np.array([1.0 / np.sqrt(max(1.0, float(ds_counts[d]))) for d in df["dataset"]], dtype=np.float64)
+        ds_w /= max(1e-8, ds_w.mean())
+        sample_weights = sample_weights * ds_w
+
     return WeightedRandomSampler(
-        weights=torch.DoubleTensor(sample_weights),
+        weights=sample_weights.tolist(),
         num_samples=samples_per_epoch,
         replacement=True,
     )
@@ -141,6 +159,7 @@ def evaluate_model(
     model: nn.Module,
     loader: DataLoader,
     device: torch.device,
+    class_names: Sequence[str] = CLASS_NAMES,
 ) -> Dict[str, Any]:
     model.eval()
     all_preds, all_labels, all_probs = [], [], []
@@ -165,7 +184,7 @@ def evaluate_model(
     y_pred = np.concatenate(all_preds, axis=0)
     y_probs = np.concatenate(all_probs, axis=0)
 
-    metrics = evaluate_classification_predictions(y_true, y_pred, y_probs)
+    metrics = evaluate_classification_predictions(y_true, y_pred, y_probs, class_names=list(class_names))
     return metrics
 
 def run_experiment(
@@ -175,53 +194,89 @@ def run_experiment(
     lr: float = 2.5e-4,
     max_train_batches: int = 140,
     save_dir: str = "experiments/checkpoints",
+    multi_domain: bool = False,
+    save_name: str = "",
+    warm_start: str = "",
+    domain_balanced: bool = False,
 ):
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     if device.type == "cuda":
         torch.backends.cudnn.benchmark = True
 
-    logger.info(f"🚀 Initiating High-Accuracy Multimodal Training on {device} (Fold {fold_idx})")
+    mode_label = "9-Class Multi-Domain" if multi_domain else f"7-Class HAM10000 Fold {fold_idx}"
+    logger.info(f"🚀 Initiating High-Accuracy Multimodal Training on {device} ({mode_label})")
 
     project_root = Path(__file__).resolve().parent.parent
-    splits_file = project_root / "experiments/configs/fold_assignments.json"
-    if not splits_file.exists():
-        logger.error(f"Splits file {splits_file} missing. Run prepare_ham10000_splits.py first!")
-        sys.exit(1)
 
-    with open(splits_file, "r") as f:
-        splits = json.load(f)
+    if multi_domain:
+        manifest_path = project_root / "experiments/configs/multidomain_manifest.csv"
+        if not manifest_path.exists():
+            logger.error(f"Manifest {manifest_path} missing. Run prepare_multidomain_splits.py first!")
+            sys.exit(1)
+        manifest_df = pd.read_csv(manifest_path)
+        train_df = manifest_df[manifest_df["split"] == "train"].reset_index(drop=True)
+        val_df = manifest_df[manifest_df["split"] == "val"].reset_index(drop=True)
+        assert len(set(train_df["source_image_id"]) & set(val_df["source_image_id"])) == 0, "ID leakage!"
+        assert len(set(train_df["group_id"]) & set(val_df["group_id"])) == 0, "Group leakage!"
 
-    fold_data = splits[f"fold_{fold_idx}"]
-    train_ids = set(fold_data["train"])
-    val_ids = set(fold_data["val"])
+        active_classes = list(MULTIDOMAIN_CLASSES)
+        active_to_idx = dict(MULTIDOMAIN_TO_IDX)
+        train_ds = MultiDomainSkinDataset(train_df, project_root, transform=get_train_transforms(), is_training=True)
+        val_ds = MultiDomainSkinDataset(val_df, project_root, transform=get_val_transforms(), is_training=False)
+    else:
+        splits_file = project_root / "experiments/configs/fold_assignments.json"
+        if not splits_file.exists():
+            logger.error(f"Splits file {splits_file} missing. Run prepare_ham10000_splits.py first!")
+            sys.exit(1)
 
-    metadata_df = pd.read_csv(project_root / "datasets/ham10000/HAM10000_metadata.csv")
-    train_df = metadata_df[metadata_df["image_id"].isin(train_ids)].reset_index(drop=True)
-    full_val_df = metadata_df[metadata_df["image_id"].isin(val_ids)].reset_index(drop=True)
+        with open(splits_file, "r") as f:
+            splits = json.load(f)
 
-    # Strict zero-leakage verification across both image_id and lesion_id
-    assert len(train_ids & val_ids) == 0, "Data leakage detected: overlapping image_id!"
-    assert len(set(train_df["lesion_id"]) & set(full_val_df["lesion_id"])) == 0, "Data leakage detected: overlapping lesion_id!"
-    val_df = full_val_df
+        fold_data = splits[f"fold_{fold_idx}"]
+        train_ids = set(fold_data["train"])
+        val_ids = set(fold_data["val"])
 
-    image_dirs = [
-        str(project_root / "datasets/ham10000/HAM10000_images_part_1"),
-        str(project_root / "datasets/ham10000/HAM10000_images_part_2"),
-    ]
+        metadata_df = pd.read_csv(project_root / "datasets/ham10000/HAM10000_metadata.csv")
+        train_df = metadata_df[metadata_df["image_id"].isin(train_ids)].reset_index(drop=True)
+        full_val_df = metadata_df[metadata_df["image_id"].isin(val_ids)].reset_index(drop=True)
 
-    train_ds = HAM10000Dataset(train_df, image_dirs, transform=get_train_transforms(), is_training=True)
-    val_ds = HAM10000Dataset(val_df, image_dirs, transform=get_val_transforms(), is_training=False)
+        assert len(train_ids & val_ids) == 0, "Data leakage detected: overlapping image_id!"
+        assert len(set(train_df["lesion_id"]) & set(full_val_df["lesion_id"])) == 0, "Data leakage detected: overlapping lesion_id!"
+        val_df = full_val_df
+
+        image_dirs = [
+            str(project_root / "datasets/ham10000/HAM10000_images_part_1"),
+            str(project_root / "datasets/ham10000/HAM10000_images_part_2"),
+        ]
+        active_classes = list(CLASS_NAMES)
+        active_to_idx = dict(CLASS_TO_IDX)
+        train_ds = HAM10000Dataset(train_df, image_dirs, transform=get_train_transforms(), is_training=True)
+        val_ds = HAM10000Dataset(val_df, image_dirs, transform=get_val_transforms(), is_training=False)
 
     samples_per_epoch = max_train_batches * batch_size
-    sampler = create_malignancy_boosted_sampler(train_df, samples_per_epoch=samples_per_epoch)
+    sampler = create_malignancy_boosted_sampler(
+        train_df,
+        samples_per_epoch=samples_per_epoch,
+        class_names=active_classes,
+        class_to_idx=active_to_idx,
+        domain_balanced=domain_balanced,
+    )
 
     train_loader = DataLoader(train_ds, batch_size=batch_size, sampler=sampler, num_workers=0, pin_memory=True)
     val_loader = DataLoader(val_ds, batch_size=batch_size, shuffle=False, num_workers=0, pin_memory=True)
 
     logger.info(f"Dataset Ready: {samples_per_epoch} Balanced+Malignancy-Boosted Train samples/epoch ({max_train_batches} batches), {len(val_ds)} Val samples.")
 
-    # Initialize Pretrained Model
-    model = SkinCancerCDSSModel(num_classes=7, pretrained=True, enable_segmentation=True)
+    # Initialize Model (warm-start from existing checkpoint if provided)
+    use_pretrained = not bool(warm_start)
+    model = SkinCancerCDSSModel(num_classes=len(active_classes), pretrained=use_pretrained, enable_segmentation=True)
+    if warm_start:
+        ws_path = Path(warm_start) if Path(warm_start).is_absolute() else (project_root / warm_start)
+        ws_ckpt = torch.load(ws_path, map_location="cpu", weights_only=False)
+        ws_state = ws_ckpt["model_state_dict"] if "model_state_dict" in ws_ckpt else ws_ckpt
+        model.load_state_dict(ws_state, strict=False)
+        model.has_support_bank.fill_(0)
+        logger.info(f"🔥 Warm-started weights from {ws_path} (support bank cleared for fine-tuning)")
 
     # Unfreeze Stages 1, 2 & 3 of ConvNeXt and Swin for full morphological adaptation
     for name, param in model.convnext.named_parameters():
@@ -250,34 +305,43 @@ def run_experiment(
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=epochs, eta_min=1e-6)
     scaler = torch.amp.GradScaler("cuda", enabled=(device.type == "cuda"))
 
-    # Priority class weights inside FocalLoss for AKIEC/SCC, BCC, MEL (tempered on rare benign DF)
-    cls_weights = torch.tensor([1.25, 1.20, 1.0, 0.85, 1.30, 0.90, 0.95], dtype=torch.float32, device=device)
+    # Priority class weights inside FocalLoss for AK/SCC, BCC, MEL, DF (tempered on RASH to prevent cancer absorption)
+    if multi_domain:
+        cls_weights = torch.tensor([1.25, 1.25, 1.0, 1.25, 1.35, 0.90, 1.00, 1.45, 0.85], dtype=torch.float32, device=device)
+    else:
+        cls_weights = torch.tensor([1.25, 1.20, 1.0, 0.85, 1.30, 0.90, 0.95], dtype=torch.float32, device=device)
     cls_criterion = FocalLoss(gamma=1.2, weight=cls_weights)
     seg_criterion = CombinedDiceBCELoss()
 
     best_score = -1.0
     best_val_metrics: Dict[str, Any] = {}
+    val_metrics: Dict[str, Any] = {}
     out_dir = project_root / save_dir
     out_dir.mkdir(parents=True, exist_ok=True)
+    ak_key = "ak" if multi_domain else "akiec"
+    ckpt_filename = save_name or ("best_cdss_multidomain_9class.pt" if multi_domain else f"best_cdss_model_fold{fold_idx}.pt")
 
     for epoch in range(1, epochs + 1):
         train_loss = train_epoch(
             model, train_loader, optimizer, scaler, cls_criterion, seg_criterion, device, max_batches=max_train_batches
         )
-        val_metrics = evaluate_model(model, val_loader, device)
+        val_metrics = evaluate_model(model, val_loader, device, class_names=active_classes)
         scheduler.step()
 
         macro_f1 = val_metrics["macro_f1"]
         b_acc = val_metrics["balanced_accuracy"]
         mel_sens = val_metrics["melanoma_sensitivity"]
-        ak_sens = val_metrics["per_class"]["akiec"]["sensitivity"]
+        ak_sens = val_metrics["per_class"][ak_key]["sensitivity"]
         bcc_sens = val_metrics["per_class"]["bcc"]["sensitivity"]
+        scc_sens = val_metrics["per_class"]["scc"]["sensitivity"] if "scc" in val_metrics["per_class"] else -1.0
+        df_sens = val_metrics["per_class"]["df"]["sensitivity"]
         auc = val_metrics["macro_roc_auc"]
 
+        extra = f", SCC: {scc_sens:.2f}, DF: {df_sens:.2f}" if scc_sens >= 0 else f", DF: {df_sens:.2f}"
         logger.info(
             f"Epoch {epoch}/{epochs} | Loss: {train_loss:.4f} | "
             f"Bal Acc: {b_acc:.4f} | Macro F1: {macro_f1:.4f} | ROC-AUC: {auc:.4f} | "
-            f"Sens [MEL: {mel_sens:.2f}, BCC: {bcc_sens:.2f}, AK/SCC: {ak_sens:.2f}]"
+            f"Sens [MEL: {mel_sens:.2f}, BCC: {bcc_sens:.2f}, AK: {ak_sens:.2f}{extra}]"
         )
 
         if b_acc > best_score:
@@ -285,25 +349,43 @@ def run_experiment(
             best_val_metrics = val_metrics
             ckpt_payload = {
                 "epoch": epoch,
+                "num_classes": len(active_classes),
+                "class_names": active_classes,
+                "multi_domain": multi_domain,
                 "model_state_dict": model.state_dict(),
                 "val_metrics": val_metrics,
                 "balanced_accuracy": best_score,
             }
-            ckpt_path = out_dir / f"best_cdss_model_fold{fold_idx}.pt"
+            ckpt_path = out_dir / ckpt_filename
             with open(ckpt_path, "wb") as f:
                 torch.save(ckpt_payload, f)
             logger.info(f"✨ Saved Best Checkpoint -> {ckpt_path} (Balanced Acc: {best_score:.4f})")
 
     log_dir = project_root / "experiments/logs"
     log_dir.mkdir(parents=True, exist_ok=True)
-    with open(log_dir / "training_metrics_report.json", "w") as f:
+    report_name = "multidomain_training_report.json" if multi_domain else "training_metrics_report.json"
+    with open(log_dir / report_name, "w") as f:
         json.dump(best_val_metrics or val_metrics, f, indent=2)
-    logger.info("✅ Training & Validation Complete! Report saved to experiments/logs/training_metrics_report.json")
+    logger.info(f"✅ Training & Validation Complete! Report saved to experiments/logs/{report_name}")
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--epochs", type=int, default=8)
     parser.add_argument("--batch_size", type=int, default=16)
+    parser.add_argument("--lr", type=float, default=2.5e-4)
     parser.add_argument("--max_train_batches", type=int, default=140)
+    parser.add_argument("--multi-domain", action="store_true")
+    parser.add_argument("--domain_balanced", action="store_true")
+    parser.add_argument("--warm_start", type=str, default="")
+    parser.add_argument("--save_name", type=str, default="")
     args = parser.parse_args()
-    run_experiment(epochs=args.epochs, batch_size=args.batch_size, max_train_batches=args.max_train_batches)
+    run_experiment(
+        epochs=args.epochs,
+        batch_size=args.batch_size,
+        lr=args.lr,
+        max_train_batches=args.max_train_batches,
+        multi_domain=args.multi_domain,
+        save_name=args.save_name,
+        warm_start=args.warm_start,
+        domain_balanced=args.domain_balanced,
+    )

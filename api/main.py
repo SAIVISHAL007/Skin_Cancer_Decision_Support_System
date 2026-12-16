@@ -84,7 +84,7 @@ def health_check() -> Dict[str, Any]:
         "cuda_available": torch.cuda.is_available(),
         "gpu_name": torch.cuda.get_device_name(0) if torch.cuda.is_available() else "None",
         "trained_checkpoint_loaded": SERVICE.has_trained_ckpt,
-        "classes": CLASS_NAMES,
+        "classes": getattr(SERVICE, "class_names", CLASS_NAMES),
         "disclaimer": "Research Decision Support Prototype — Not for Unsupervised Diagnostic Use.",
     }
 
@@ -182,8 +182,14 @@ def predict_endpoint(
         },
         "top1": top1_cand,
         "top3": top3_formatted,
-        "probabilities": {CLASS_NAMES[i]: round(float(cal_probs[i]), 4) for i in range(len(CLASS_NAMES))},
-        "raw_probabilities": {CLASS_NAMES[i]: round(float(raw_probs[i]), 4) for i in range(len(CLASS_NAMES))},
+        "probabilities": {
+            c: round(float(cal_probs[i]), 4)
+            for i, c in enumerate(getattr(SERVICE, "class_names", CLASS_NAMES))
+        },
+        "raw_probabilities": {
+            c: round(float(raw_probs[i]), 4)
+            for i, c in enumerate(getattr(SERVICE, "class_names", CLASS_NAMES))
+        },
         "uncertainty": {
             "p_top1": pu["p_top1"],
             "margin_12": pu["margin_12"],

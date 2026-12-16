@@ -1,0 +1,88 @@
+{
+  "classes": [
+    "ak",
+    "bcc",
+    "bkl",
+    "df",
+    "mel",
+    "nv",
+    "vasc",
+    "scc",
+    "rash"
+  ],
+  "total_images": 20388,
+  "train_images": 15651,
+  "val_images": 4737,
+  "image_id_overlap": 0,
+  "group_id_overlap": 0,
+  "by_dataset": {
+    "derm7pt": {
+      "train": 806,
+      "val": 1168
+    },
+    "fitzpatrick17k": {
+      "train": 4268,
+      "val": 1068
+    },
+    "ham10000": {
+      "train": 8018,
+      "val": 1997
+    },
+    "isic_9class": {
+      "train": 721,
+      "val": 44
+    },
+    "pad_ufes_20": {
+      "train": 1838,
+      "val": 460
+    }
+  },
+  "by_class": {
+    "ak": {
+      "train": 981,
+      "val": 251
+    },
+    "bcc": {
+      "train": 1599,
+      "val": 440
+    },
+    "bkl": {
+      "train": 1168,
+      "val": 375
+    },
+    "df": {
+      "train": 166,
+      "val": 75
+    },
+    "mel": {
+      "train": 2010,
+      "val": 686
+    },
+    "nv": {
+      "train": 6681,
+      "val": 2105
+    },
+    "rash": {
+      "train": 2000,
+      "val": 500
+    },
+    "scc": {
+      "train": 618,
+      "val": 160
+    },
+    "vasc": {
+      "train": 428,
+      "val": 145
+    }
+  },
+  "by_modality": {
+    "clinical": {
+      "train": 6509,
+      "val": 2112
+    },
+    "dermoscopic": {
+      "train": 9142,
+      "val": 2625
+    }
+  }
+}

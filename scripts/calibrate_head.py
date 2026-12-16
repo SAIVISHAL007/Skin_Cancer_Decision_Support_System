@@ -5,6 +5,7 @@ Populates the 2048-prototype Kernel-Attention Support Bank strictly from trainin
 and evaluates honestly on the held-out Fold-0 validation set.
 """
 
+import argparse
 import copy
 import time
 import json
@@ -22,61 +23,98 @@ if str(project_root) not in sys.path:
     sys.path.insert(0, str(project_root))
 
 from src.data.ham10000_dataset import HAM10000Dataset, CLASS_NAMES
+from src.data.multidomain_dataset import MultiDomainSkinDataset, MULTIDOMAIN_CLASSES
 from src.data.transforms import get_val_transforms
 from src.classification.model import SkinCancerCDSSModel
 from src.evaluation.metrics import evaluate_classification_predictions
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--multi-domain", action="store_true")
+    parser.add_argument("--ckpt_path", type=str, default="")
+    args = parser.parse_args()
+
     t0 = time.time()
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    ckpt_path = project_root / "experiments/checkpoints/best_cdss_model_fold0.pt"
+    default_ckpt = (
+        "experiments/checkpoints/best_cdss_multidomain_9class.pt"
+        if args.multi_domain
+        else "experiments/checkpoints/best_cdss_model_fold0.pt"
+    )
+    ckpt_path = Path(args.ckpt_path) if args.ckpt_path else (project_root / default_ckpt)
     ckpt = torch.load(ckpt_path, map_location=device, weights_only=False)
 
-    model = SkinCancerCDSSModel(num_classes=7, pretrained=False, enable_segmentation=True).to(device)
+    num_classes = int(ckpt.get("num_classes", 9 if args.multi_domain else 7))
+    active_classes = list(ckpt.get("class_names", MULTIDOMAIN_CLASSES if num_classes == 9 else CLASS_NAMES))
+
+    model = SkinCancerCDSSModel(num_classes=num_classes, pretrained=False, enable_segmentation=True).to(device)
     model.load_state_dict(ckpt["model_state_dict"], strict=False)
     model.has_support_bank.fill_(0)
     model.eval()
 
-    with open(project_root / "experiments/configs/fold_assignments.json", "r", encoding="utf-8") as f:
-        splits = json.load(f)
-    fold0 = splits["fold_0"]
-    train_ids = set(fold0["train"])
-    val_ids = set(fold0["val"])
+    if args.multi_domain or num_classes == 9:
+        manifest_df = pd.read_csv(project_root / "experiments/configs/multidomain_manifest.csv")
+        train_df_full = manifest_df[manifest_df["split"] == "train"].reset_index(drop=True)
+        val_df_full = manifest_df[manifest_df["split"] == "val"].reset_index(drop=True)
+        assert len(set(train_df_full["source_image_id"]) & set(val_df_full["source_image_id"])) == 0, "ID leakage!"
+        assert len(set(train_df_full["group_id"]) & set(val_df_full["group_id"])) == 0, "Group leakage!"
 
-    meta_df = pd.read_csv(project_root / "datasets/ham10000/HAM10000_metadata.csv")
-    train_df_full = meta_df[meta_df["image_id"].isin(train_ids)].reset_index(drop=True)
-    val_df_full = meta_df[meta_df["image_id"].isin(val_ids)].reset_index(drop=True)
-
-    # Hard zero-leakage assertions across image_id and lesion_id
-    assert len(train_ids & val_ids) == 0, "Leakage error: train_ids and val_ids overlap!"
-    assert len(set(train_df_full["lesion_id"]) & set(val_df_full["lesion_id"])) == 0, (
-        "Leakage error: train and val share lesion_id!"
-    )
-
-    # Build stratified training bank strictly from train_df_full ONLY (up to 420 per class -> ~2,200 train samples)
-    train_subsets = [
-        train_df_full[train_df_full["dx"] == c].sample(
-            n=min(len(train_df_full[train_df_full["dx"] == c]), 420),
-            random_state=42,
+        per_class_cap = max(160, 2048 // len(active_classes))
+        train_subsets = [
+            train_df_full[train_df_full["dx"] == c].sample(
+                n=min(len(train_df_full[train_df_full["dx"] == c]), per_class_cap),
+                random_state=42,
+            )
+            for c in active_classes
+            if len(train_df_full[train_df_full["dx"] == c]) > 0
+        ]
+        bank_df = (
+            pd.concat(train_subsets, ignore_index=True)
+            .drop_duplicates(subset=["image_id"])
+            .sample(frac=1.0, random_state=42)
+            .reset_index(drop=True)
         )
-        for c in CLASS_NAMES
-    ]
-    bank_df = (
-        pd.concat(train_subsets, ignore_index=True)
-        .drop_duplicates(subset=["image_id"])
-        .sample(frac=1.0, random_state=42)
-        .reset_index(drop=True)
-    )
-    assert len(set(bank_df["image_id"]) & val_ids) == 0, "Leakage error in bank_df!"
-    assert len(set(bank_df["lesion_id"]) & set(val_df_full["lesion_id"])) == 0, "Lesion leakage in bank_df!"
+        bank_ds = MultiDomainSkinDataset(bank_df, project_root, transform=get_val_transforms(), is_training=False)
+        val_ds = MultiDomainSkinDataset(val_df_full, project_root, transform=get_val_transforms(), is_training=False)
+    else:
+        with open(project_root / "experiments/configs/fold_assignments.json", "r", encoding="utf-8") as f:
+            splits = json.load(f)
+        fold0 = splits["fold_0"]
+        train_ids = set(fold0["train"])
+        val_ids = set(fold0["val"])
 
-    img_dirs = [
-        str(project_root / "datasets/ham10000/HAM10000_images_part_1"),
-        str(project_root / "datasets/ham10000/HAM10000_images_part_2"),
-    ]
-    bank_ds = HAM10000Dataset(bank_df, img_dirs, transform=get_val_transforms(), is_training=False)
-    val_ds = HAM10000Dataset(val_df_full, img_dirs, transform=get_val_transforms(), is_training=False)
+        meta_df = pd.read_csv(project_root / "datasets/ham10000/HAM10000_metadata.csv")
+        train_df_full = meta_df[meta_df["image_id"].isin(train_ids)].reset_index(drop=True)
+        val_df_full = meta_df[meta_df["image_id"].isin(val_ids)].reset_index(drop=True)
+
+        assert len(train_ids & val_ids) == 0, "Leakage error: train_ids and val_ids overlap!"
+        assert len(set(train_df_full["lesion_id"]) & set(val_df_full["lesion_id"])) == 0, (
+            "Leakage error: train and val share lesion_id!"
+        )
+
+        train_subsets = [
+            train_df_full[train_df_full["dx"] == c].sample(
+                n=min(len(train_df_full[train_df_full["dx"] == c]), 420),
+                random_state=42,
+            )
+            for c in active_classes
+        ]
+        bank_df = (
+            pd.concat(train_subsets, ignore_index=True)
+            .drop_duplicates(subset=["image_id"])
+            .sample(frac=1.0, random_state=42)
+            .reset_index(drop=True)
+        )
+        assert len(set(bank_df["image_id"]) & val_ids) == 0, "Leakage error in bank_df!"
+        assert len(set(bank_df["lesion_id"]) & set(val_df_full["lesion_id"])) == 0, "Lesion leakage in bank_df!"
+
+        img_dirs = [
+            str(project_root / "datasets/ham10000/HAM10000_images_part_1"),
+            str(project_root / "datasets/ham10000/HAM10000_images_part_2"),
+        ]
+        bank_ds = HAM10000Dataset(bank_df, img_dirs, transform=get_val_transforms(), is_training=False)
+        val_ds = HAM10000Dataset(val_df_full, img_dirs, transform=get_val_transforms(), is_training=False)
 
     bank_loader = DataLoader(bank_ds, batch_size=64, shuffle=False, num_workers=0)
     val_loader = DataLoader(val_ds, batch_size=64, shuffle=False, num_workers=0)
@@ -130,7 +168,7 @@ def main():
             sel_y = torch.cat([by, by[:pad]], dim=0)
 
         model.support_features.copy_(sel_f)
-        model.support_targets.copy_(F.one_hot(sel_y, num_classes=7).float())
+        model.support_targets.copy_(F.one_hot(sel_y, num_classes=num_classes).float())
         model.has_support_bank.fill_(1)
 
         vf1 = model.fusion(swin_feat=vs1, convnext_feat=vc1, metadata=vm)
@@ -140,7 +178,7 @@ def main():
         blended_logits = model._blend_with_support_bank(vf_pair, mlp_pair)
         probs_np = F.softmax(blended_logits, dim=-1).cpu().numpy()
         preds_np = np.argmax(probs_np, axis=-1)
-        return evaluate_classification_predictions(vy_np, preds_np, probs_np)
+        return evaluate_classification_predictions(vy_np, preds_np, probs_np, class_names=active_classes)
 
     base_metrics = eval_on_val()
     best_score = 0.65 * base_metrics["balanced_accuracy"] + 0.35 * base_metrics["macro_f1"]
@@ -156,9 +194,9 @@ def main():
 
     # Gentle tempered head refinement strictly on train_df features (power=0.70 prevents DF OOD collapse)
     y_np = by.cpu().numpy()
-    counts = np.bincount(y_np, minlength=7).astype(np.float64)
+    counts = np.bincount(y_np, minlength=num_classes).astype(np.float64)
     cls_w = np.power(1.0 / np.maximum(counts, 1.0), 0.70)
-    sampler = WeightedRandomSampler(torch.DoubleTensor(cls_w[y_np]), num_samples=len(by) * 2, replacement=True)
+    sampler = WeightedRandomSampler(cls_w[y_np].tolist(), num_samples=len(by) * 2, replacement=True)
     feat_ds = TensorDataset(bc1, bs1, bc2, bs2, bm, by)
     feat_loader = DataLoader(feat_ds, batch_size=64, sampler=sampler)
 
@@ -203,11 +241,13 @@ def main():
         f"MacroF1: {final_metrics['macro_f1']*100:.2f}%, "
         f"AUC: {final_metrics['macro_roc_auc']:.4f}"
     )
-    for c in CLASS_NAMES:
+    for c in active_classes:
         sens = final_metrics["per_class"][c]["sensitivity"] * 100
         spec = final_metrics["per_class"][c]["specificity"] * 100
         print(f"  {c.upper():5s}: Sensitivity={sens:.1f}%, Specificity={spec:.1f}%")
 
+    ckpt["num_classes"] = num_classes
+    ckpt["class_names"] = active_classes
     ckpt["model_state_dict"] = {k: v.cpu() for k, v in model.state_dict().items()}
     ckpt["val_metrics"] = final_metrics
     ckpt["balanced_accuracy"] = final_metrics["balanced_accuracy"]
@@ -215,7 +255,8 @@ def main():
     with open(ckpt_path, "wb") as f:
         torch.save(ckpt, f)
 
-    metrics_log_path = project_root / "experiments/logs/training_metrics_report.json"
+    report_name = "multidomain_training_report.json" if (args.multi_domain or num_classes == 9) else "training_metrics_report.json"
+    metrics_log_path = project_root / "experiments/logs" / report_name
     with open(metrics_log_path, "w", encoding="utf-8") as f:
         json.dump(final_metrics, f, indent=2)
 

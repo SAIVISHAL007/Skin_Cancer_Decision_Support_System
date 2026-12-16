@@ -1,0 +1,136 @@
+{
+  "comparison": {
+    "v2.2 alone": {
+      "balanced_accuracy": 0.7494701794332911,
+      "macro_f1": 0.74421199612932,
+      "macro_roc_auc": 0.9386368677018938
+    },
+    "v2.3 alone": {
+      "balanced_accuracy": 0.7591865515209003,
+      "macro_f1": 0.7427947731643738,
+      "macro_roc_auc": 0.9737610856560409
+    },
+    "Ensemble (0.55/0.45)": {
+      "balanced_accuracy": 0.7518683083935692,
+      "macro_f1": 0.7420320105658463,
+      "macro_roc_auc": 0.9754845122289407
+    }
+  },
+  "ham10000_7class_equiv": {
+    "balanced_accuracy": 0.778020247192957,
+    "macro_f1": 0.7407588242082076,
+    "weighted_f1": 0.8031965647557209,
+    "macro_roc_auc": 0.9722983919971516,
+    "melanoma_sensitivity": 0.7828054298642534,
+    "melanoma_specificity": 0.8614864864864865,
+    "per_class": {
+      "akiec": {
+        "sensitivity": 0.45714285714285713,
+        "specificity": 0.9916969382459782,
+        "precision": 0.6666666666666666,
+        "support": 70
+      },
+      "bcc": {
+        "sensitivity": 0.8773584905660378,
+        "specificity": 0.9809624537281861,
+        "precision": 0.7209302325581395,
+        "support": 106
+      },
+      "bkl": {
+        "sensitivity": 0.8153153153153153,
+        "specificity": 0.9464788732394366,
+        "precision": 0.6557971014492754,
+        "support": 222
+      },
+      "df": {
+        "sensitivity": 0.7916666666666666,
+        "specificity": 0.9979726305119108,
+        "precision": 0.8260869565217391,
+        "support": 24
+      },
+      "mel": {
+        "sensitivity": 0.7828054298642534,
+        "specificity": 0.8614864864864865,
+        "precision": 0.4128878281622912,
+        "support": 221
+      },
+      "nv": {
+        "sensitivity": 0.7885196374622356,
+        "specificity": 0.9613670133729569,
+        "precision": 0.9757009345794393,
+        "support": 1324
+      },
+      "vasc": {
+        "sensitivity": 0.9333333333333333,
+        "specificity": 0.9979664463650229,
+        "precision": 0.875,
+        "support": 30
+      }
+    },
+    "confusion_matrix": [
+      [
+        32,
+        12,
+        24,
+        0,
+        2,
+        0,
+        0
+      ],
+      [
+        5,
+        93,
+        4,
+        0,
+        4,
+        0,
+        0
+      ],
+      [
+        8,
+        8,
+        181,
+        0,
+        19,
+        6,
+        0
+      ],
+      [
+        0,
+        1,
+        0,
+        19,
+        2,
+        0,
+        2
+      ],
+      [
+        0,
+        6,
+        19,
+        3,
+        173,
+        20,
+        0
+      ],
+      [
+        3,
+        9,
+        48,
+        1,
+        217,
+        1044,
+        2
+      ],
+      [
+        0,
+        0,
+        0,
+        0,
+        2,
+        0,
+        28
+      ]
+    ]
+  }
+}

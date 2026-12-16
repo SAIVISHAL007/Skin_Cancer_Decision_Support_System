@@ -4,7 +4,7 @@ Provides vignette-compensated 3D CIELAB + texture contrast segmentation and floo
 contour refinement so Stage-1 masks are contiguous, hole-free, and immune to dark scope corners.
 """
 
-from typing import Tuple
+from typing import Optional, Tuple
 import cv2
 import numpy as np
 
@@ -190,7 +190,7 @@ def generate_dermoscopic_lesion_mask(rgb_image: np.ndarray, target_size: Tuple[i
     spatial_prior[r_norm > 0.76] = 0.0
     weighted = contrast * spatial_prior * valid_skin.astype(np.float32)
 
-    w_norm = cv2.normalize(weighted, None, 0, 255, cv2.NORM_MINMAX).astype(np.uint8)
+    w_norm = cv2.normalize(weighted, np.empty_like(weighted), 0, 255, cv2.NORM_MINMAX).astype(np.uint8)
     _, binary = cv2.threshold(w_norm, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
 
     valid_vals = w_norm[valid_skin & (r_norm <= 0.74)]
@@ -208,12 +208,12 @@ def generate_dermoscopic_lesion_mask(rgb_image: np.ndarray, target_size: Tuple[i
     return fallback_mask
 
 
-def refine_predicted_mask(raw_mask_probs: np.ndarray, orig_rgb: np.ndarray, has_trained_seg: bool = False) -> np.ndarray:
+def refine_predicted_mask(raw_mask_probs: Optional[np.ndarray], orig_rgb: np.ndarray, has_trained_seg: bool = False) -> np.ndarray:
     """
     Combines deep network segmentation probabilities with the vignette-free CIELAB morphological contour
     and enforces a contiguous, hole-free lesion mask.
     """
-    target_h, target_w = raw_mask_probs.shape[:2]
+    target_h, target_w = raw_mask_probs.shape[:2] if raw_mask_probs is not None else (256, 256)
     morph_mask = generate_dermoscopic_lesion_mask(orig_rgb, target_size=(target_h, target_w))
 
     if has_trained_seg and raw_mask_probs is not None:

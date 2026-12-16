@@ -192,7 +192,7 @@ def _analyze_stage0_gatekeeper(rgb_image: np.ndarray) -> Dict[str, Any]:
     cr_gap = float(np.median(Cr[skin_bool]) - np.median(Cr[~skin_bool])) if 0.08 < skin_cov < 0.90 else 0.0
     border_ring = r_norm >= 0.80
     border_non_pink = float((((r[border_ring] - g[border_ring]) < 4) | ((r[border_ring] - b[border_ring]) < 6)).mean())
-    is_limb_silhouette = bool(0.15 <= skin_cov <= 0.85 and cr_gap >= 12.0 and border_non_pink >= 0.35)
+    is_limb_silhouette = 0.15 <= skin_cov <= 0.85 and cr_gap >= 12.0 and border_non_pink >= 0.35
 
     if is_limb_silhouette:
         # Fill any internal holes in the skin silhouette (caused by dark/red/scaly lesions on the hand/limb)
@@ -439,6 +439,9 @@ def calibrate_clinical_probabilities(
     """
     probs = raw_probs.copy().astype(np.float64)
     idx_map = {c: i for i, c in enumerate(class_names)}
+    ak_key = "ak" if "ak" in idx_map else "akiec"
+    has_scc = "scc" in idx_map
+    has_rash = "rash" in idx_map
 
     erythema = float(biomarkers["erythema_index"])
     violaceous = float(biomarkers["violaceous_index"])
@@ -458,7 +461,9 @@ def calibrate_clinical_probabilities(
     del filename
     loc_low = (localization or "unknown").lower()
 
-    if is_custom_upload:
+    # For the 9-class multi-domain model (has_scc=True), let the trained neural probabilities
+    # drive the prediction directly instead of applying legacy 7-class hand-coded overrides.
+    if is_custom_upload and not has_scc:
         if not (is_non_lesional or is_rash):
             # 1. Domain-shift biomarker calibration for out-of-distribution clinical photographs
             sun_exposed = loc_low in ["hand", "face", "scalp", "ear", "upper extremity", "neck", "chest", "back"]
@@ -478,6 +483,8 @@ def calibrate_clinical_probabilities(
                 )
                 probs[idx_map["df"]] *= 0.30
                 probs[idx_map["vasc"]] *= 0.50
+                if has_rash:
+                    probs[idx_map["rash"]] *= 0.45
                 if not is_limb_silhouette:
                     probs[idx_map["bkl"]] *= 0.40
 
@@ -505,7 +512,15 @@ def calibrate_clinical_probabilities(
                 probs[idx_map["bkl"]] *= 0.32
                 probs[idx_map["df"]] *= 0.32
                 probs[idx_map["vasc"]] *= 0.55
-                probs[idx_map["akiec"]] += transfer + 0.30 * (keratosis + erythema)
+                if has_rash:
+                    probs[idx_map["rash"]] *= 0.45
+                boost = transfer + 0.30 * (keratosis + erythema)
+                if has_scc:
+                    scc_share = 0.55 if keratosis >= 0.24 else 0.35
+                    probs[idx_map[ak_key]] += boost * (1.0 - scc_share)
+                    probs[idx_map["scc"]] += boost * scc_share
+                else:
+                    probs[idx_map[ak_key]] += boost
 
             # 3. Dark atypical melanin core & polychromasia -> MEL vs homogeneous NV calibration
             if (
@@ -524,6 +539,8 @@ def calibrate_clinical_probabilities(
                 probs[idx_map["bkl"]] *= 0.42
                 probs[idx_map["nv"]] *= 0.48
                 probs[idx_map["vasc"]] *= 0.55
+                if has_rash:
+                    probs[idx_map["rash"]] *= 0.40
                 probs[idx_map["mel"]] = max(
                     float(probs[idx_map["mel"]]) * 1.45,
                     float(probs[idx_map["mel"]]) + float(mel_transfer) + 0.16,
@@ -536,7 +553,9 @@ def calibrate_clinical_probabilities(
     pred_idx = int(np.argmax(probs))
     pred_code = class_names[pred_idx]
 
-    akiec_prob = float(probs[idx_map["akiec"]])
+    akiec_prob = float(probs[idx_map[ak_key]])
+    scc_prob = float(probs[idx_map["scc"]]) if has_scc else 0.0
+    rash_prob = float(probs[idx_map["rash"]]) if has_rash else 0.0
     bcc_prob = float(probs[idx_map["bcc"]])
     bkl_prob = float(probs[idx_map["bkl"]])
     mel_prob = float(probs[idx_map["mel"]])
@@ -619,16 +638,32 @@ def calibrate_clinical_probabilities(
         is_mel_dominant = mel_prob >= 0.34 and mel_prob > akiec_prob
         is_other_confident = max(bkl_prob, df_prob, nv_prob, vasc_prob) >= 0.45
 
-        is_scc_primary = (
-            not is_bcc_dominant
-            and not is_mel_dominant
-            and not is_other_confident
-            and (akiec_prob >= 0.28 and akiec_prob >= bcc_prob)
-            and (
-                (keratosis >= 0.26 and delta_e >= 24.0)
-                or (keratosis >= 0.18 and erythema >= 0.18 and (sheen >= 0.035 or delta_l >= 18.0))
+        if has_scc:
+            is_scc_primary = (
+                not is_bcc_dominant
+                and not is_mel_dominant
+                and not is_other_confident
+                and (scc_prob >= akiec_prob and scc_prob >= 0.22)
             )
-        )
+            prob_ak = akiec_prob
+            prob_scc = scc_prob
+        else:
+            is_scc_primary = (
+                not is_bcc_dominant
+                and not is_mel_dominant
+                and not is_other_confident
+                and (akiec_prob >= 0.28 and akiec_prob >= bcc_prob)
+                and (
+                    (keratosis >= 0.26 and delta_e >= 24.0)
+                    or (keratosis >= 0.18 and erythema >= 0.18 and (sheen >= 0.035 or delta_l >= 18.0))
+                )
+            )
+            if is_scc_primary:
+                prob_scc = float(np.clip(max(akiec_prob, scc_score) + 0.08 * keratosis, 0.0, 0.95))
+                prob_ak = float(akiec_prob * 0.38)
+            else:
+                prob_ak = float(akiec_prob)
+                prob_scc = float(akiec_prob * 0.16)
 
         is_mcc_alert = (
             not is_bcc_dominant
@@ -642,13 +677,8 @@ def calibrate_clinical_probabilities(
             and (vasc_prob + df_prob + bcc_prob >= 0.35 and mcc_score >= 0.42)
         )
 
-        if is_scc_primary:
-            prob_scc = float(np.clip(max(akiec_prob, scc_score) + 0.08 * keratosis, 0.0, 0.95))
-            prob_ak = float(akiec_prob * 0.38)
-        else:
-            prob_ak = float(akiec_prob)
-            prob_scc = float(akiec_prob * 0.16)
-
+        if has_rash and rash_prob > 0.05:
+            candidates.append(("rash", EXTENDED_CLINICAL_NAMES["rash"], rash_prob))
         candidates.append(("ak", EXTENDED_CLINICAL_NAMES["ak"], prob_ak))
         candidates.append(("scc", EXTENDED_CLINICAL_NAMES["scc"], prob_scc))
         candidates.append(("bcc", EXTENDED_CLINICAL_NAMES["bcc"], bcc_prob))
