@@ -424,7 +424,7 @@ with st.sidebar:
         index=0 if input_source != "Benchmark Case (HAM10000 All 7 Classes)" else 1,
         help="Config C ('crop'): Tightly cropped lesion ROI | Config B ('masked_full'): I ⊙ M | Config A ('raw'): Unmodified image",
     )
-    enable_color_constancy = st.checkbox("Shades-of-Gray Color Constancy", value=True, help="Normalizes illumination differences between web/clinical photos and dermatoscopes.")
+    enable_color_constancy = st.checkbox("Shades-of-Gray Color Constancy", value=False, help="Optional illumination normalization; off by default because raw 384px TTA scored higher on real-world photos.")
     xai_method = st.radio("Stage-6 XAI Method", options=["Grad-CAM + Score-CAM", "Grad-CAM (Fast)"], index=0)
 
     st.markdown("---")

@@ -93,6 +93,7 @@ def train_epoch(
     grad_accum: int = 2,
     max_batches: int = 0,
     visual_only: bool = False,
+    mixup_prob: float = 0.0,
 ) -> float:
     model.train()
     total_loss = 0.0
@@ -111,10 +112,22 @@ def train_epoch(
         if visual_only:
             metadata = torch.zeros_like(metadata)
         labels = batch["label"].to(device, non_blocking=True)
+        use_mix = mixup_prob > 0.0 and np.random.rand() < mixup_prob and images.size(0) > 1
+        if use_mix:
+            lam = float(np.random.beta(0.25, 0.25))
+            perm = torch.randperm(images.size(0), device=device)
+            images = lam * images + (1.0 - lam) * images[perm]
+            labels_b = labels[perm]
+        else:
+            lam = 1.0
+            labels_b = labels
 
         with torch.amp.autocast("cuda", enabled=(device.type == "cuda")):
             out = model(images, metadata, apply_temperature=False)
-            loss = criterion(out["logits"], labels) / float(grad_accum)
+            if use_mix:
+                loss = (lam * criterion(out["logits"], labels) + (1.0 - lam) * criterion(out["logits"], labels_b)) / float(grad_accum)
+            else:
+                loss = criterion(out["logits"], labels) / float(grad_accum)
 
         scaler.scale(loss).backward()
         if (idx + 1) % grad_accum == 0 or (idx + 1) == total_iters:
@@ -176,6 +189,8 @@ def main() -> None:
     parser.add_argument("--warm_start", type=str, default="")
     parser.add_argument("--visual_only", action="store_true")
     parser.add_argument("--backbone", type=str, default="convnext_small.fb_in22k_ft_in1k_384")
+    parser.add_argument("--domain_power", type=float, default=0.35)
+    parser.add_argument("--mixup_prob", type=float, default=0.0)
     parser.add_argument("--save_name", type=str, default="best_convnext384_v3.pt")
     args = parser.parse_args()
 
@@ -213,7 +228,7 @@ def main() -> None:
 
     n_batches = args.max_train_batches if args.max_train_batches > 0 else max(1, len(train_df) // args.batch_size)
     samples_per_epoch = n_batches * args.batch_size
-    sampler = make_sampler(train_df, class_names, samples_per_epoch=samples_per_epoch, domain_power=0.35)
+    sampler = make_sampler(train_df, class_names, samples_per_epoch=samples_per_epoch, domain_power=args.domain_power)
     train_loader = DataLoader(train_ds, batch_size=args.batch_size, sampler=sampler, num_workers=0, pin_memory=True)
     val_loader = DataLoader(val_ds, batch_size=args.batch_size, shuffle=False, num_workers=0, pin_memory=True)
 
@@ -276,6 +291,7 @@ def main() -> None:
             grad_accum=args.grad_accum,
             max_batches=args.max_train_batches,
             visual_only=args.visual_only,
+            mixup_prob=args.mixup_prob,
         )
         val_metrics = evaluate_model(model, val_loader, device, class_names=class_names, visual_only=args.visual_only)
         scheduler.step()
