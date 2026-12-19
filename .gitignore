@@ -43,3 +43,8 @@ experiments/predictions/*.json
 dist/
 build/
 *.egg-info/
+
+# Frontend & local runtime DB
+frontend/node_modules/
+frontend/dist/
+experiments/cdss_cases.db

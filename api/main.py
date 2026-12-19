@@ -8,10 +8,12 @@ FastAPI backend implementing all required research decision-support endpoints (S
 - POST /review
 """
 
+import base64
 import io
+import json
 import sys
 from contextlib import asynccontextmanager
-from typing import Dict, Any
+from typing import Dict, Any, List
 from pathlib import Path
 
 # Ensure project root is in sys.path
@@ -24,12 +26,25 @@ import numpy as np
 import torch
 from fastapi import FastAPI, File, UploadFile, Form, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
 
 from src.data.ham10000_dataset import CLASS_NAMES
 from src.uncertainty.clinical_differential import EXTENDED_CLINICAL_NAMES
 from api.inference_service import CDSSInferenceService, encode_rgb_to_base64
+from api.case_store import CaseStore
 
 SERVICE = CDSSInferenceService(project_root=project_root)
+CASE_STORE = CaseStore(project_root / "experiments/cdss_cases.db")
+
+HAM7_CKPT_FILES = (
+    "experiments/checkpoints/best_convnext384_ham7_v27.pt",
+    "experiments/checkpoints/best_swin384_ham7_v27.pt",
+    "experiments/checkpoints/best_convnext_base384_ham7_v29.pt",
+)
+
+
+def _ham7_available() -> bool:
+    return all((project_root / rel).exists() for rel in HAM7_CKPT_FILES)
 
 
 @asynccontextmanager
@@ -84,6 +99,8 @@ def health_check() -> Dict[str, Any]:
         "cuda_available": torch.cuda.is_available(),
         "gpu_name": torch.cuda.get_device_name(0) if torch.cuda.is_available() else "None",
         "trained_checkpoint_loaded": SERVICE.has_trained_ckpt,
+        "model_mode": getattr(SERVICE, "_loaded_mode", "clinical_9"),
+        "ham7_available": _ham7_available(),
         "classes": getattr(SERVICE, "class_names", CLASS_NAMES),
         "disclaimer": "Research Decision Support Prototype — Not for Unsupervised Diagnostic Use.",
     }
@@ -275,3 +292,193 @@ def review_endpoint(
         "triggers": rf["triggers"],
         "disclaimer": rf["disclaimer"],
     }
+
+
+# ---------------------------------------------------------------------------
+# 2-Way Patient & Doctor Dashboard Endpoints
+# ---------------------------------------------------------------------------
+
+HIGH_RISK_CODES = {"mel", "bcc", "scc", "mcc", "rare_mal"}
+MODERATE_RISK_CODES = {"ak", "akiec"}
+
+
+class DoctorReviewPayload(BaseModel):
+    doctor_name: str = "Dr. Attending Dermatologist"
+    doctor_diagnosis_code: str
+    doctor_diagnosis_name: str
+    doctor_action: str
+    doctor_notes: str = ""
+
+
+class ReanalyzePayload(BaseModel):
+    model_mode: str = "clinical_9"
+
+
+def _build_case_ai_payload(orig_np: np.ndarray, age: float, sex: str, localization: str, model_mode: str, filename: str = "") -> Dict[str, Any]:
+    if model_mode == "ham7_v29" and not _ham7_available():
+        raise HTTPException(status_code=400, detail="HAM10000 7-class v2.9 checkpoints are not available on this server.")
+    res = SERVICE.run_full_pipeline(
+        orig_np,
+        age=age,
+        sex=sex,
+        localization=localization,
+        is_custom_upload=True,
+        enable_color_constancy=False,
+        enable_roi_crop=True,
+        compute_score_cam=False,
+        filename=filename,
+        model_mode=model_mode,
+    )
+    cal_probs = res["calibrated_probs"]
+    pu = res["point_uncertainty"]
+    rf = res["review_flag"]
+    seg = res["segmentation"]
+    active_classes = getattr(SERVICE, "class_names", list(CLASS_NAMES))
+
+    top3 = [
+        {
+            "rank": item["rank"],
+            "class_code": item["class_code"],
+            "class_name": EXTENDED_CLINICAL_NAMES.get(item["class_code"], item["class_code"].upper()),
+            "probability": round(float(item["probability"]), 4),
+        }
+        for item in pu["top3"]
+    ]
+    top1 = top3[0]
+    code = top1["class_code"]
+    if code in HIGH_RISK_CODES:
+        risk_tier = "high"
+    elif code in MODERATE_RISK_CODES or rf["review_recommended"]:
+        risk_tier = "moderate"
+    else:
+        risk_tier = "low"
+
+    return {
+        "model_mode": model_mode,
+        "top1_class": code,
+        "top1_name": top1["class_name"],
+        "top1_prob": top1["probability"],
+        "risk_tier": risk_tier,
+        "review_recommended": bool(rf["review_recommended"]),
+        "top3": top3,
+        "probabilities": {c: round(float(cal_probs[i]), 4) for i, c in enumerate(active_classes)},
+        "uncertainty": {
+            "p_top1": round(float(pu["p_top1"]), 4),
+            "margin_12": round(float(pu["margin_12"]), 4),
+            "predictive_entropy": round(float(pu["predictive_entropy"]), 4),
+            "epistemic_variance": round(float(res["epistemic_variance"]), 5),
+        },
+        "review_flag": rf,
+        "abcde_cues": res["abcde_cues"],
+        "original_image_b64": encode_rgb_to_base64(orig_np, ext=".jpg"),
+        "roi_image_b64": encode_rgb_to_base64(seg["cropped_roi_image"], ext=".jpg"),
+        "gradcam_overlay_b64": encode_rgb_to_base64(res["gradcam_overlay"], ext=".jpg"),
+        "segmentation_mask_b64": encode_rgb_to_base64(seg["segmentation_mask"] * 255, ext=".png"),
+    }
+
+
+@app.get("/cases")
+def list_cases_endpoint() -> Dict[str, Any]:
+    cases = CASE_STORE.list_cases()
+    pending = sum(1 for c in cases if c["status"] == "pending")
+    urgent = sum(1 for c in cases if c["status"] == "pending" and c["risk_tier"] == "high")
+    reviewed = sum(1 for c in cases if c["status"] == "reviewed")
+    return {
+        "summary": {
+            "total": len(cases),
+            "pending": pending,
+            "urgent": urgent,
+            "reviewed": reviewed,
+        },
+        "cases": cases,
+    }
+
+
+@app.post("/cases")
+def create_case_endpoint(
+    image: UploadFile = File(...),
+    patient_name: str = Form("Anonymous Patient"),
+    age: int = Form(55),
+    sex: str = Form("unknown"),
+    localization: str = Form("unknown"),
+    duration: str = Form(""),
+    symptoms: str = Form("[]"),
+    patient_notes: str = Form(""),
+    model_mode: str = Form("clinical_9"),
+) -> Dict[str, Any]:
+    orig_np = _read_validated_image(image)
+    try:
+        parsed_symptoms: List[str] = json.loads(symptoms) if symptoms else []
+    except Exception:
+        parsed_symptoms = [s.strip() for s in symptoms.split(",") if s.strip()]
+
+    ai_payload = _build_case_ai_payload(
+        orig_np,
+        age=float(age),
+        sex=sex,
+        localization=localization,
+        model_mode=model_mode,
+        filename=image.filename or "",
+    )
+    case_payload = {
+        "patient_name": patient_name.strip() or "Anonymous Patient",
+        "age": int(age),
+        "sex": sex,
+        "localization": localization,
+        "duration": duration.strip(),
+        "symptoms": parsed_symptoms,
+        "patient_notes": patient_notes.strip(),
+        **ai_payload,
+    }
+    created = CASE_STORE.create_case(case_payload)
+    return {"case": created}
+
+
+@app.get("/cases/{case_id}")
+def get_case_endpoint(case_id: int) -> Dict[str, Any]:
+    case = CASE_STORE.get_case(case_id)
+    if case is None:
+        raise HTTPException(status_code=404, detail="Case not found")
+    return {"case": case}
+
+
+@app.post("/cases/{case_id}/reanalyze")
+def reanalyze_case_endpoint(case_id: int, body: ReanalyzePayload) -> Dict[str, Any]:
+    case = CASE_STORE.get_case(case_id)
+    if case is None:
+        raise HTTPException(status_code=404, detail="Case not found")
+    img_bytes = base64.b64decode(case["original_image_b64"])
+    orig_np = np.array(Image.open(io.BytesIO(img_bytes)).convert("RGB"))
+    ai_payload = _build_case_ai_payload(
+        orig_np,
+        age=float(case["age"]),
+        sex=case["sex"],
+        localization=case["localization"],
+        model_mode=body.model_mode,
+    )
+    updated = CASE_STORE.update_ai_analysis(case_id, ai_payload)
+    return {"case": updated}
+
+
+@app.patch("/cases/{case_id}/review")
+def review_case_endpoint(case_id: int, body: DoctorReviewPayload) -> Dict[str, Any]:
+    case = CASE_STORE.get_case(case_id)
+    if case is None:
+        raise HTTPException(status_code=404, detail="Case not found")
+    updated = CASE_STORE.submit_doctor_review(
+        case_id=case_id,
+        doctor_name=body.doctor_name.strip() or "Dr. Attending Dermatologist",
+        doctor_diagnosis_code=body.doctor_diagnosis_code.strip(),
+        doctor_diagnosis_name=body.doctor_diagnosis_name.strip(),
+        doctor_action=body.doctor_action.strip(),
+        doctor_notes=body.doctor_notes.strip(),
+    )
+    return {"case": updated}
+
+
+@app.delete("/cases/{case_id}")
+def delete_case_endpoint(case_id: int) -> Dict[str, Any]:
+    deleted = CASE_STORE.delete_case(case_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Case not found")
+    return {"deleted": True, "case_id": case_id}
