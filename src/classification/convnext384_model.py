@@ -9,7 +9,7 @@ No synthetic pseudo-mask segmentation loss inside the backbone trunk.
 
 from __future__ import annotations
 
-from typing import Dict
+from typing import Dict, Optional, Sequence
 
 import torch
 import torch.nn as nn
@@ -111,7 +111,7 @@ class ConvNeXt384MultimodalModel(nn.Module):
 
 class ConvNeXt384EnsembleModel(nn.Module):
     """
-    Zero-leakage probability ensemble of two trained 384x384 ConvNeXt-Small checkpoints.
+    Zero-leakage probability ensemble of two or three trained 384x384 checkpoints.
     Exposes .backbone -> primary.backbone so Grad-CAM/Score-CAM attach seamlessly.
     """
 
@@ -120,12 +120,23 @@ class ConvNeXt384EnsembleModel(nn.Module):
         primary: ConvNeXt384MultimodalModel,
         secondary: ConvNeXt384MultimodalModel,
         w_primary: float = 0.55,
+        tertiary: Optional[ConvNeXt384MultimodalModel] = None,
+        weights: Optional[Sequence[float]] = None,
     ):
         super().__init__()
         self.primary = primary
         self.secondary = secondary
-        self.w_primary = float(w_primary)
-        self.w_secondary = 1.0 - self.w_primary
+        self.tertiary = tertiary
+        if tertiary is not None:
+            w = list(weights) if weights is not None else [1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0]
+            total = float(sum(w))
+            self.weights = [float(x) / total for x in w]
+            self.w_primary = self.weights[0]
+            self.w_secondary = self.weights[1]
+        else:
+            self.w_primary = float(w_primary)
+            self.w_secondary = 1.0 - self.w_primary
+            self.weights = [self.w_primary, self.w_secondary]
         self.num_classes = primary.num_classes
         self.input_size = 384
         self.backbone = primary.backbone
@@ -140,7 +151,10 @@ class ConvNeXt384EnsembleModel(nn.Module):
         del return_segmentation
         o1 = self.primary(images, metadata, apply_temperature=apply_temperature)
         o2 = self.secondary(images, metadata, apply_temperature=apply_temperature)
-        probs = self.w_primary * o1["probs"] + self.w_secondary * o2["probs"]
+        probs = self.weights[0] * o1["probs"] + self.weights[1] * o2["probs"]
+        if self.tertiary is not None:
+            o3 = self.tertiary(images, metadata, apply_temperature=apply_temperature)
+            probs = probs + self.weights[2] * o3["probs"]
         logits = torch.log(probs.clamp(min=1e-8))
         return {"logits": logits, "probs": probs}
 
@@ -152,6 +166,9 @@ class ConvNeXt384EnsembleModel(nn.Module):
     ) -> Dict[str, torch.Tensor]:
         t1 = self.primary.predict_tta(images, metadata)
         t2 = self.secondary.predict_tta(images, metadata)
-        probs = self.w_primary * t1["probs"] + self.w_secondary * t2["probs"]
+        probs = self.weights[0] * t1["probs"] + self.weights[1] * t2["probs"]
+        if self.tertiary is not None:
+            t3 = self.tertiary.predict_tta(images, metadata)
+            probs = probs + self.weights[2] * t3["probs"]
         logits = torch.log(probs.clamp(min=1e-8))
         return {"probs": probs, "logits": logits}

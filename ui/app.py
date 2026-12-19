@@ -200,9 +200,56 @@ RISK_LEVEL = {
 }
 
 
-@st.cache_resource
-def load_cached_model(ckpt_mtime: float = 0.0, cache_version: str = "v5_verified_cdss"):
+@st.cache_resource(max_entries=1)
+def load_cached_model(ckpt_mtime: float = 0.0, model_mode: str = "clinical_9", cache_version: str = "v6_hybrid_cdss"):
+    del ckpt_mtime, cache_version
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    ham7_paths = [
+        Path(project_root) / "experiments/checkpoints/best_convnext384_ham7_v27.pt",
+        Path(project_root) / "experiments/checkpoints/best_swin384_ham7_v27.pt",
+        Path(project_root) / "experiments/checkpoints/best_convnext_base384_ham7_v29.pt",
+    ]
+    if model_mode == "ham7_v29" and all(p.exists() for p in ham7_paths):
+        from src.classification.convnext384_model import ConvNeXt384MultimodalModel, ConvNeXt384EnsembleModel
+        c1 = torch.load(ham7_paths[0], map_location=device, weights_only=False)
+        c2 = torch.load(ham7_paths[1], map_location=device, weights_only=False)
+        c3 = torch.load(ham7_paths[2], map_location=device, weights_only=False)
+        m1 = ConvNeXt384MultimodalModel(
+            num_classes=7,
+            pretrained=False,
+            backbone_name=str(c1.get("backbone_name", "convnext_small.fb_in22k_ft_in1k_384")),
+        )
+        m2 = ConvNeXt384MultimodalModel(
+            num_classes=7,
+            pretrained=False,
+            backbone_name=str(c2.get("backbone_name", "swin_base_patch4_window12_384")),
+        )
+        m3 = ConvNeXt384MultimodalModel(
+            num_classes=7,
+            pretrained=False,
+            backbone_name=str(c3.get("backbone_name", "convnext_base.fb_in22k_ft_in1k_384")),
+        )
+        m1.load_state_dict(c1["model_state_dict"], strict=True)
+        m2.load_state_dict(c2["model_state_dict"], strict=True)
+        m3.load_state_dict(c3["model_state_dict"], strict=True)
+        model: Any = ConvNeXt384EnsembleModel(m1, m2, tertiary=m3, weights=[0.25, 0.40, 0.35])
+        active_class_names = list(c1.get("class_names", CLASS_NAMES))
+        arch = "convnext384_multimodal"
+        visual_only = True
+        has_ckpt = True
+        setattr(model, "class_names", active_class_names)
+        setattr(model, "arch", arch)
+        setattr(model, "visual_only", visual_only)
+        setattr(model, "input_size", 384)
+        model.to(device)
+        model.eval()
+        cam_layer = model.backbone.stages[-1]
+        unc_estimator = MCDropoutEstimator(model, n_samples=10)
+        cam_engine = GradCAM(model, cam_layer)
+        scorecam_engine = ScoreCAM(model, cam_layer, max_channels=10)
+        policy = ClinicalAbstainPolicy(min_confidence_threshold=0.48, max_entropy_threshold=1.45)
+        return model, unc_estimator, cam_engine, scorecam_engine, policy, device, has_ckpt
+
     ckpt_candidates = [
         Path(project_root) / "experiments/checkpoints/best_swin384_v26_visual.pt",
         Path(project_root) / "experiments/checkpoints/best_convnext384_v25_visual.pt",
@@ -362,8 +409,32 @@ def get_diverse_clinical_samples():
 
 ckpt_path_main = Path(project_root) / "experiments/checkpoints/best_cdss_model_fold0.pt"
 ckpt_mtime = ckpt_path_main.stat().st_mtime if ckpt_path_main.exists() else 0.0
+ham7_ready = all(
+    (Path(project_root) / p).exists()
+    for p in (
+        "experiments/checkpoints/best_convnext384_ham7_v27.pt",
+        "experiments/checkpoints/best_swin384_ham7_v27.pt",
+        "experiments/checkpoints/best_convnext_base384_ham7_v29.pt",
+    )
+)
 
-model, unc_estimator, cam_engine, scorecam_engine, policy, device, has_trained_weights = load_cached_model(ckpt_mtime)
+with st.sidebar:
+    st.header("🧠 0. Diagnostic Model Mode")
+    mode_options = ["Clinical 9-Class (v2.5 + v2.6) — Default"]
+    if ham7_ready:
+        mode_options.append("HAM10000 7-Class Benchmark (v2.9 3-Model)")
+    selected_mode_label = st.radio(
+        "Active Prediction Mode:",
+        options=mode_options,
+        index=0,
+        help="9-Class Clinical supports SCC & RASH for real-world photos. 7-Class HAM10000 (v2.9) is the 3-model dermoscopy benchmark.",
+    )
+    selected_model_mode = "ham7_v29" if selected_mode_label.startswith("HAM10000 7-Class") else "clinical_9"
+    st.markdown("---")
+
+model, unc_estimator, cam_engine, scorecam_engine, policy, device, has_trained_weights = load_cached_model(
+    ckpt_mtime, model_mode=selected_model_mode
+)
 val_transforms = get_val_transforms(img_size=(224, 224))
 sample_dict, meta_dict = get_diverse_clinical_samples()
 
@@ -428,7 +499,8 @@ with st.sidebar:
     xai_method = st.radio("Stage-6 XAI Method", options=["Grad-CAM + Score-CAM", "Grad-CAM (Fast)"], index=0)
 
     st.markdown("---")
-    st.caption(f"**Engine Status:** {'✅ Trained Checkpoint Active' if has_trained_weights else '⚠️ Untrained Init'} | **Device:** `{str(device).upper()}`")
+    mode_badge = "7-Class HAM10000 (v2.9)" if selected_model_mode == "ham7_v29" else "9-Class Clinical (v2.5+v2.6)"
+    st.caption(f"**Engine Status:** {'✅ Trained Checkpoint Active' if has_trained_weights else '⚠️ Untrained Init'} | **Mode:** `{mode_badge}` | **Device:** `{str(device).upper()}`")
 
 tab_diag, tab_exp = st.tabs([
     "🩺 Interactive Multimodal Diagnosis, Uncertainty & XAI",

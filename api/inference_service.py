@@ -59,8 +59,64 @@ class CDSSInferenceService:
         self.has_trained_ckpt = False
         self.visual_only = False
         self._loaded_mtime = -1.0
+        self._loaded_mode = ""
 
-    def ensure_loaded(self):
+    def ensure_loaded(self, model_mode: str = "clinical_9"):
+        if model_mode == "ham7_v29":
+            ham_paths = [
+                self.project_root / "experiments/checkpoints/best_convnext384_ham7_v27.pt",
+                self.project_root / "experiments/checkpoints/best_swin384_ham7_v27.pt",
+                self.project_root / "experiments/checkpoints/best_convnext_base384_ham7_v29.pt",
+            ]
+            missing = [str(p.name) for p in ham_paths if not p.exists()]
+            if missing:
+                raise FileNotFoundError(f"Missing HAM10000 7-class checkpoints: {', '.join(missing)}")
+            mtime = max(p.stat().st_mtime for p in ham_paths)
+            if self.model is not None and mtime == self._loaded_mtime and self._loaded_mode == model_mode:
+                return
+            if self.model is not None:
+                self.model = None
+                if self.device.type == "cuda":
+                    torch.cuda.empty_cache()
+
+            self.val_transforms = get_val_transforms(img_size=(384, 384))
+            c1 = torch.load(ham_paths[0], map_location=self.device, weights_only=False)
+            c2 = torch.load(ham_paths[1], map_location=self.device, weights_only=False)
+            c3 = torch.load(ham_paths[2], map_location=self.device, weights_only=False)
+            m1 = ConvNeXt384MultimodalModel(
+                num_classes=7,
+                pretrained=False,
+                backbone_name=str(c1.get("backbone_name", "convnext_small.fb_in22k_ft_in1k_384")),
+            )
+            m2 = ConvNeXt384MultimodalModel(
+                num_classes=7,
+                pretrained=False,
+                backbone_name=str(c2.get("backbone_name", "swin_base_patch4_window12_384")),
+            )
+            m3 = ConvNeXt384MultimodalModel(
+                num_classes=7,
+                pretrained=False,
+                backbone_name=str(c3.get("backbone_name", "convnext_base.fb_in22k_ft_in1k_384")),
+            )
+            m1.load_state_dict(c1["model_state_dict"], strict=True)
+            m2.load_state_dict(c2["model_state_dict"], strict=True)
+            m3.load_state_dict(c3["model_state_dict"], strict=True)
+
+            self.model = ConvNeXt384EnsembleModel(m1, m2, tertiary=m3, weights=[0.25, 0.40, 0.35])
+            self.class_names = list(c1.get("class_names", CLASS_NAMES))
+            self.arch = "convnext384_multimodal"
+            self.visual_only = True
+            self.has_trained_ckpt = True
+            self._loaded_mtime = mtime
+            self._loaded_mode = model_mode
+            self.model.to(self.device)
+            self.model.eval()
+            cam_layer = self.model.backbone.stages[-1]
+            self.unc_estimator = MCDropoutEstimator(self.model, n_samples=10)
+            self.gradcam_engine = GradCAM(self.model, cam_layer)
+            self.scorecam_engine = ScoreCAM(self.model, cam_layer, max_channels=12)
+            return
+
         candidates = [
             self.project_root / "experiments/checkpoints/best_swin384_v26_visual.pt",
             self.project_root / "experiments/checkpoints/best_convnext384_v25_visual.pt",
@@ -75,8 +131,12 @@ class CDSSInferenceService:
         existing = [p for p in candidates if p.exists()]
         ckpt_path = max(existing, key=lambda p: p.stat().st_mtime) if existing else None
         mtime = ckpt_path.stat().st_mtime if ckpt_path is not None else 0.0
-        if self.model is not None and mtime == self._loaded_mtime:
+        if self.model is not None and mtime == self._loaded_mtime and self._loaded_mode == model_mode:
             return
+        if self.model is not None:
+            self.model = None
+            if self.device.type == "cuda":
+                torch.cuda.empty_cache()
 
         has_ckpt = ckpt_path is not None and ckpt_path.exists()
         num_classes = 7
@@ -169,6 +229,7 @@ class CDSSInferenceService:
 
         self.model.to(self.device)
         self.model.eval()
+        self._loaded_mode = model_mode
         self.unc_estimator = MCDropoutEstimator(self.model, n_samples=10)
         self.gradcam_engine = GradCAM(self.model, cam_layer)
         self.scorecam_engine = ScoreCAM(self.model, cam_layer, max_channels=12)
@@ -197,8 +258,9 @@ class CDSSInferenceService:
         enable_roi_crop: bool = True,
         compute_score_cam: bool = False,
         filename: str = "",
+        model_mode: str = "clinical_9",
     ) -> Dict[str, Any]:
-        self.ensure_loaded()
+        self.ensure_loaded(model_mode=model_mode)
         assert self.model is not None, "Model failed to initialize"
         assert self.unc_estimator is not None, "MCDropout estimator failed to initialize"
         assert self.gradcam_engine is not None, "GradCAM engine failed to initialize"
