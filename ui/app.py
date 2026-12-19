@@ -435,7 +435,8 @@ with st.sidebar:
 model, unc_estimator, cam_engine, scorecam_engine, policy, device, has_trained_weights = load_cached_model(
     ckpt_mtime, model_mode=selected_model_mode
 )
-val_transforms = get_val_transforms(img_size=(224, 224))
+model_input_size = int(getattr(model, "input_size", 224))
+val_transforms = get_val_transforms(img_size=(model_input_size, model_input_size))
 sample_dict, meta_dict = get_diverse_clinical_samples()
 
 # --- Header & Mandatory Research Disclaimer ---
