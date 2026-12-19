@@ -17,9 +17,11 @@ import {
   UserCheck,
 } from "lucide-react";
 import { deleteCase, reanalyzeCase, submitDoctorReview } from "../api";
-import { CaseSummaryCounts, ClinicalCase, DIAGNOSIS_CATALOG, ModelMode } from "../types";
+import { CaseSummaryCounts, ClinicalCase, DIAGNOSIS_CATALOG, ModelMode, UserAccount } from "../types";
 
 interface DoctorWorkspaceProps {
+  currentUser: UserAccount;
+  token: string;
   cases: ClinicalCase[];
   summary: CaseSummaryCounts;
   ham7Available: boolean;
@@ -43,6 +45,8 @@ const ACTION_OPTIONS = [
 ];
 
 export const DoctorWorkspace: React.FC<DoctorWorkspaceProps> = ({
+  currentUser,
+  token,
   cases,
   summary,
   ham7Available,
@@ -53,7 +57,7 @@ export const DoctorWorkspace: React.FC<DoctorWorkspaceProps> = ({
   const [selectedId, setSelectedId] = useState<number | null>(cases[0]?.id ?? null);
   const [visualTab, setVisualTab] = useState<VisualTab>("gradcam");
 
-  const [doctorName, setDoctorName] = useState("Dr. Attending Dermatologist");
+  const [doctorName, setDoctorName] = useState(currentUser.full_name);
   const [diagCode, setDiagCode] = useState("mel");
   const [action, setAction] = useState(ACTION_OPTIONS[1]);
   const [notes, setNotes] = useState("");
@@ -91,7 +95,7 @@ export const DoctorWorkspace: React.FC<DoctorWorkspaceProps> = ({
     setReanalyzing(true);
     setSaveMessage("");
     try {
-      const updated = await reanalyzeCase(activeCase.id, mode);
+      const updated = await reanalyzeCase(activeCase.id, mode, token);
       onCaseUpdated(updated);
       setDiagCode(updated.top1_class);
     } finally {
@@ -106,13 +110,17 @@ export const DoctorWorkspace: React.FC<DoctorWorkspaceProps> = ({
     setSaveMessage("");
     const found = DIAGNOSIS_CATALOG.find((d) => d.code === diagCode);
     try {
-      const updated = await submitDoctorReview(activeCase.id, {
-        doctor_name: doctorName,
-        doctor_diagnosis_code: diagCode,
-        doctor_diagnosis_name: found ? found.name : diagCode.toUpperCase(),
-        doctor_action: action,
-        doctor_notes: notes,
-      });
+      const updated = await submitDoctorReview(
+        activeCase.id,
+        {
+          doctor_name: doctorName,
+          doctor_diagnosis_code: diagCode,
+          doctor_diagnosis_name: found ? found.name : diagCode.toUpperCase(),
+          doctor_action: action,
+          doctor_notes: notes,
+        },
+        token
+      );
       onCaseUpdated(updated);
       setSaveMessage("Review saved and published to Patient Portal.");
     } finally {
@@ -121,7 +129,7 @@ export const DoctorWorkspace: React.FC<DoctorWorkspaceProps> = ({
   };
 
   const handleDelete = async (caseId: number) => {
-    await deleteCase(caseId);
+    await deleteCase(caseId, token);
     onCaseDeleted(caseId);
     if (selectedId === caseId) {
       setSelectedId(null);

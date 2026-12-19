@@ -1,5 +1,14 @@
 export type ModelMode = "clinical_9" | "ham7_v29";
 
+export interface UserAccount {
+  id: number;
+  role: "patient" | "doctor";
+  full_name: string;
+  email: string;
+  phone: string;
+  created_at: string;
+}
+
 export interface TopCandidate {
   rank: number;
   class_code: string;

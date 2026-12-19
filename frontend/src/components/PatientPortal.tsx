@@ -14,9 +14,11 @@ import {
   User,
 } from "lucide-react";
 import { submitPatientCase } from "../api";
-import { ClinicalCase, ModelMode } from "../types";
+import { ClinicalCase, ModelMode, UserAccount } from "../types";
 
 interface PatientPortalProps {
+  currentUser: UserAccount;
+  token: string;
   cases: ClinicalCase[];
   defaultModelMode: ModelMode;
   onCaseCreated: (newCase: ClinicalCase) => void;
@@ -57,13 +59,15 @@ const DURATION_OPTIONS = [
 ];
 
 export const PatientPortal: React.FC<PatientPortalProps> = ({
+  currentUser,
+  token,
   cases,
   defaultModelMode,
   onCaseCreated,
 }) => {
   const [file, setFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string>("");
-  const [patientName, setPatientName] = useState("Anonymous Patient");
+  const [patientName, setPatientName] = useState(currentUser.full_name);
   const [age, setAge] = useState<number>(45);
   const [sex, setSex] = useState("unknown");
   const [localization, setLocalization] = useState("unknown");
@@ -101,17 +105,20 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({
     setErrorMsg("");
     setSuccessCode("");
     try {
-      const created = await submitPatientCase({
-        file,
-        patient_name: patientName,
-        age,
-        sex,
-        localization,
-        duration,
-        symptoms,
-        patient_notes: patientNotes,
-        model_mode: defaultModelMode,
-      });
+      const created = await submitPatientCase(
+        {
+          file,
+          patient_name: patientName,
+          age,
+          sex,
+          localization,
+          duration,
+          symptoms,
+          patient_notes: patientNotes,
+          model_mode: defaultModelMode,
+        },
+        token
+      );
       onCaseCreated(created);
       setSuccessCode(created.case_code);
       setFile(null);

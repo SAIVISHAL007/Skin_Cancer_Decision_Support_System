@@ -1,11 +1,15 @@
 """
 SQLite persistence for the 2-Way Patient & Doctor Clinical Decision Support Dashboard.
-Stores patient metadata (for doctor reference only), AI visual predictions/XAI, and doctor sign-off.
+Supports individual patient accounts (isolated per-patient dashboards), a unified
+Skin Cancer Department doctor queue, AI visual predictions/XAI, and doctor sign-off.
 """
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
+import secrets
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
@@ -14,6 +18,17 @@ from typing import Any, Dict, List, Optional
 
 def _utc_now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+
+
+def _hash_password(password: str, salt: Optional[str] = None) -> tuple[str, str]:
+    salt_val = salt or secrets.token_hex(16)
+    digest = hashlib.pbkdf2_hmac(
+        "sha256",
+        password.encode("utf-8"),
+        salt_val.encode("utf-8"),
+        120_000,
+    ).hex()
+    return digest, salt_val
 
 
 class CaseStore:
@@ -31,9 +46,34 @@ class CaseStore:
         with self._connect() as conn:
             conn.execute(
                 """
+                CREATE TABLE IF NOT EXISTS users (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    role TEXT NOT NULL CHECK(role IN ('patient', 'doctor')),
+                    full_name TEXT NOT NULL,
+                    email TEXT UNIQUE NOT NULL,
+                    phone TEXT NOT NULL DEFAULT '',
+                    password_hash TEXT NOT NULL,
+                    salt TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                )
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS sessions (
+                    token TEXT PRIMARY KEY,
+                    user_id INTEGER NOT NULL,
+                    created_at TEXT NOT NULL,
+                    FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+                )
+                """
+            )
+            conn.execute(
+                """
                 CREATE TABLE IF NOT EXISTS cases (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     case_code TEXT UNIQUE NOT NULL,
+                    patient_user_id INTEGER,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL,
                     status TEXT NOT NULL DEFAULT 'pending',
@@ -76,12 +116,127 @@ class CaseStore:
                 )
                 """
             )
+            # Safe migration if DB was created before patient_user_id existed
+            cols = {
+                row["name"]
+                for row in conn.execute("PRAGMA table_info(cases)").fetchall()
+            }
+            if "patient_user_id" not in cols:
+                conn.execute("ALTER TABLE cases ADD COLUMN patient_user_id INTEGER")
+
+            # Seed default Skin Cancer Department doctor account if none exists
+            existing_doc = conn.execute(
+                "SELECT id FROM users WHERE role = 'doctor' LIMIT 1"
+            ).fetchone()
+            if existing_doc is None:
+                pw_hash, salt = _hash_password("Doctor@2026")
+                conn.execute(
+                    """
+                    INSERT INTO users (role, full_name, email, phone, password_hash, salt, created_at)
+                    VALUES ('doctor', 'Skin Cancer Dept. Specialist', 'doctor@dermacdss.org', '', ?, ?, ?)
+                    """,
+                    (pw_hash, salt, _utc_now()),
+                )
+            conn.commit()
+
+    def _user_to_dict(self, row: sqlite3.Row) -> Dict[str, Any]:
+        return {
+            "id": row["id"],
+            "role": row["role"],
+            "full_name": row["full_name"],
+            "email": row["email"],
+            "phone": row["phone"],
+            "created_at": row["created_at"],
+        }
+
+    def register_patient(
+        self,
+        full_name: str,
+        email: str,
+        password: str,
+        phone: str = "",
+    ) -> Dict[str, Any]:
+        norm_email = email.strip().lower()
+        pw_hash, salt = _hash_password(password)
+        now = _utc_now()
+        with self._connect() as conn:
+            existing = conn.execute(
+                "SELECT id FROM users WHERE email = ?", (norm_email,)
+            ).fetchone()
+            if existing is not None:
+                raise ValueError("An account with this email already exists.")
+            cur = conn.execute(
+                """
+                INSERT INTO users (role, full_name, email, phone, password_hash, salt, created_at)
+                VALUES ('patient', ?, ?, ?, ?, ?, ?)
+                """,
+                (full_name.strip(), norm_email, phone.strip(), pw_hash, salt, now),
+            )
+            user_id = int(cur.lastrowid)
+            token = secrets.token_urlsafe(32)
+            conn.execute(
+                "INSERT INTO sessions (token, user_id, created_at) VALUES (?, ?, ?)",
+                (token, user_id, now),
+            )
+            conn.commit()
+            user_row = conn.execute(
+                "SELECT * FROM users WHERE id = ?", (user_id,)
+            ).fetchone()
+            assert user_row is not None
+            return {"token": token, "user": self._user_to_dict(user_row)}
+
+    def login(
+        self,
+        email: str,
+        password: str,
+        required_role: Optional[str] = None,
+    ) -> Optional[Dict[str, Any]]:
+        norm_email = email.strip().lower()
+        with self._connect() as conn:
+            user_row = conn.execute(
+                "SELECT * FROM users WHERE email = ?", (norm_email,)
+            ).fetchone()
+            if user_row is None:
+                return None
+            if required_role and user_row["role"] != required_role:
+                return None
+            expected_hash, _ = _hash_password(password, salt=user_row["salt"])
+            if not hmac.compare_digest(expected_hash, user_row["password_hash"]):
+                return None
+            token = secrets.token_urlsafe(32)
+            conn.execute(
+                "INSERT INTO sessions (token, user_id, created_at) VALUES (?, ?, ?)",
+                (token, user_row["id"], _utc_now()),
+            )
+            conn.commit()
+            return {"token": token, "user": self._user_to_dict(user_row)}
+
+    def get_user_by_token(self, token: str) -> Optional[Dict[str, Any]]:
+        if not token:
+            return None
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                SELECT u.* FROM sessions s
+                JOIN users u ON u.id = s.user_id
+                WHERE s.token = ?
+                """,
+                (token,),
+            ).fetchone()
+            return self._user_to_dict(row) if row is not None else None
+
+    def logout(self, token: str) -> None:
+        if not token:
+            return
+        with self._connect() as conn:
+            conn.execute("DELETE FROM sessions WHERE token = ?", (token,))
             conn.commit()
 
     def _row_to_dict(self, row: sqlite3.Row) -> Dict[str, Any]:
         return {
             "id": row["id"],
             "case_code": row["case_code"],
+            "patient_user_id": row["patient_user_id"],
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
             "status": row["status"],
@@ -121,15 +276,16 @@ class CaseStore:
             cur = conn.execute(
                 """
                 INSERT INTO cases (
-                    case_code, created_at, updated_at, status,
+                    case_code, patient_user_id, created_at, updated_at, status,
                     patient_name, age, sex, localization, duration, symptoms_json, patient_notes,
                     model_mode, top1_class, top1_name, top1_prob, risk_tier, review_recommended,
                     top3_json, probabilities_json, uncertainty_json, review_flag_json, abcde_cues_json,
                     original_image_b64, roi_image_b64, gradcam_overlay_b64, segmentation_mask_b64
-                ) VALUES (?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     f"TEMP-{datetime.now(timezone.utc).timestamp()}",
+                    payload.get("patient_user_id"),
                     now,
                     now,
                     payload["patient_name"],
@@ -164,17 +320,27 @@ class CaseStore:
             assert row is not None
             return self._row_to_dict(row)
 
-    def list_cases(self) -> List[Dict[str, Any]]:
+    def list_cases(self, patient_user_id: Optional[int] = None) -> List[Dict[str, Any]]:
         with self._connect() as conn:
-            rows = conn.execute(
-                """
-                SELECT * FROM cases
-                ORDER BY
-                    CASE status WHEN 'pending' THEN 0 ELSE 1 END,
-                    CASE risk_tier WHEN 'high' THEN 0 WHEN 'moderate' THEN 1 ELSE 2 END,
-                    id DESC
-                """
-            ).fetchall()
+            if patient_user_id is not None:
+                rows = conn.execute(
+                    """
+                    SELECT * FROM cases
+                    WHERE patient_user_id = ?
+                    ORDER BY id DESC
+                    """,
+                    (patient_user_id,),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """
+                    SELECT * FROM cases
+                    ORDER BY
+                        CASE status WHEN 'pending' THEN 0 ELSE 1 END,
+                        CASE risk_tier WHEN 'high' THEN 0 WHEN 'moderate' THEN 1 ELSE 2 END,
+                        id DESC
+                    """
+                ).fetchall()
             return [self._row_to_dict(r) for r in rows]
 
     def get_case(self, case_id: int) -> Optional[Dict[str, Any]]:
