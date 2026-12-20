@@ -172,7 +172,8 @@ class CaseStore:
                 """,
                 (full_name.strip(), norm_email, phone.strip(), pw_hash, salt, now),
             )
-            user_id = int(cur.lastrowid)
+            assert cur.lastrowid is not None
+            user_id = cur.lastrowid
             token = secrets.token_urlsafe(32)
             conn.execute(
                 "INSERT INTO sessions (token, user_id, created_at) VALUES (?, ?, ?)",
@@ -312,8 +313,9 @@ class CaseStore:
                     payload["segmentation_mask_b64"],
                 ),
             )
+            assert cur.lastrowid is not None
             row_id = cur.lastrowid
-            case_code = f"CDSS-{datetime.now(timezone.utc).year}-{int(row_id):04d}"
+            case_code = f"CDSS-{datetime.now(timezone.utc).year}-{row_id:04d}"
             conn.execute("UPDATE cases SET case_code = ? WHERE id = ?", (case_code, row_id))
             conn.commit()
             row = conn.execute("SELECT * FROM cases WHERE id = ?", (row_id,)).fetchone()

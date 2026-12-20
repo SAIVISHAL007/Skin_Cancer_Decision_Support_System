@@ -508,7 +508,7 @@ def create_case_endpoint(
     case_payload = {
         "patient_user_id": user["id"] if user["role"] == "patient" else None,
         "patient_name": resolved_name,
-        "age": int(age),
+        "age": age,
         "sex": sex,
         "localization": localization,
         "duration": duration.strip(),

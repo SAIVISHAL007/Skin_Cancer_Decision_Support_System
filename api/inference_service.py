@@ -92,7 +92,7 @@ class CDSSInferenceService:
                 self.project_root / "experiments/checkpoints/best_swin384_ham7_v27.pt",
                 self.project_root / "experiments/checkpoints/best_convnext_base384_ham7_v29.pt",
             ]
-            missing = [str(p.name) for p in ham_paths if not p.exists()]
+            missing = [p.name for p in ham_paths if not p.exists()]
             if missing:
                 raise FileNotFoundError(f"Missing HAM10000 7-class checkpoints: {', '.join(missing)}")
             mtime = max(p.stat().st_mtime for p in ham_paths)
