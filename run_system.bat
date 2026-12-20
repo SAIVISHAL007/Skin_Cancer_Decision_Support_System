@@ -1,11 +1,11 @@
 @echo off
 REM ==============================================================================
-REM Complete Training, Verification & Launch Script — Skin Cancer CDSS
+REM Verification & Launch Script — DermaCDSS Two-Way Clinical Portal (v2.9)
 REM ==============================================================================
 set PYTHONPATH=%CD%
 
 echo ==============================================================================
-echo   [1/4] Verifying Python, PyTorch, and RTX 3050 CUDA Environment...
+echo   [1/3] Verifying Python, PyTorch, and CUDA Environment...
 echo ==============================================================================
 python scripts/check_env.py
 if errorlevel 1 (
@@ -14,29 +14,29 @@ if errorlevel 1 (
     exit /b 1
 )
 
-echo ==============================================================================
-echo   [2/4] Running Automated Unit Test Suite...
-echo ==============================================================================
-pytest tests/unit/
-if errorlevel 1 (
-    echo [ERROR] Unit tests failed!
+if not exist "experiments\checkpoints\best_convnext384_v25_visual.pt" (
+    echo [ERROR] Missing experiments\checkpoints\best_convnext384_v25_visual.pt
+    echo         Download the .pt assets from the GitHub v2.9 Release into experiments\checkpoints\
+    pause
+    exit /b 1
+)
+if not exist "experiments\checkpoints\best_swin384_v26_visual.pt" (
+    echo [ERROR] Missing experiments\checkpoints\best_swin384_v26_visual.pt
+    echo         Download the .pt assets from the GitHub v2.9 Release into experiments\checkpoints\
     pause
     exit /b 1
 )
 
-if not exist "experiments\checkpoints\best_cdss_model_fold0.pt" (
-    echo ==============================================================================
-    echo   [3/4] No Trained Checkpoint Found! Training Multimodal Model on HAM10000...
-    echo         (Class-Balanced Sampling across all 7 skin cancer categories)
-    echo ==============================================================================
-    python scripts/train_multimodal.py --epochs 4 --max_train_batches 120
-) else (
-    echo ==============================================================================
-    echo   [3/4] Trained Checkpoint Found: experiments\checkpoints\best_cdss_model_fold0.pt
-    echo ==============================================================================
-)
+echo ==============================================================================
+echo   [2/3] Starting FastAPI Backend on http://127.0.0.1:8000 ...
+echo ==============================================================================
+start "DermaCDSS Backend API" cmd /k "cd /d %CD% && uvicorn api.main:app --host 127.0.0.1 --port 8000"
 
 echo ==============================================================================
-echo   [4/4] Launching Clinical Decision Support Dashboard...
+echo   [3/3] Starting React Two-Way Portal on http://localhost:5173 ...
 echo ==============================================================================
-streamlit run ui/app.py
+cd frontend
+if not exist "node_modules" (
+    call npm install
+)
+call npm run dev

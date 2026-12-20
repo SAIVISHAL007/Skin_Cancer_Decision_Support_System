@@ -90,6 +90,17 @@ def _read_validated_image(image: UploadFile) -> np.ndarray:
         raise HTTPException(status_code=400, detail=f"Invalid or corrupt image file: {str(e)}")
 
 
+@app.get("/")
+def root_info() -> Dict[str, Any]:
+    return {
+        "service": "DermaCDSS Clinical Decision Support API",
+        "status": "online",
+        "health_endpoint": "/health",
+        "interactive_docs": "/docs",
+        "frontend_portal": "http://localhost:5173",
+    }
+
+
 @app.get("/health")
 def health_check() -> Dict[str, Any]:
     SERVICE.ensure_loaded()

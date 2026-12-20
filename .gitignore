@@ -47,4 +47,6 @@ build/
 # Frontend & local runtime DB
 frontend/node_modules/
 frontend/dist/
+*.tsbuildinfo
+.pytest_cache/
 experiments/cdss_cases.db

@@ -64,6 +64,7 @@ export const DoctorWorkspace: React.FC<DoctorWorkspaceProps> = ({
   const [saving, setSaving] = useState(false);
   const [reanalyzing, setReanalyzing] = useState(false);
   const [saveMessage, setSaveMessage] = useState("");
+  const [errorMessage, setErrorMessage] = useState("");
 
   const filteredCases = cases.filter((c) => {
     if (filter === "pending") return c.status === "pending";
@@ -72,7 +73,7 @@ export const DoctorWorkspace: React.FC<DoctorWorkspaceProps> = ({
   });
 
   const activeCase =
-    cases.find((c) => c.id === selectedId) || filteredCases[0] || cases[0] || null;
+    filteredCases.find((c) => c.id === selectedId) || filteredCases[0] || null;
 
   useEffect(() => {
     if (!activeCase) return;
@@ -88,16 +89,24 @@ export const DoctorWorkspace: React.FC<DoctorWorkspaceProps> = ({
     );
     setNotes(activeCase.doctor_notes || "");
     setSaveMessage("");
+    setErrorMessage("");
   }, [activeCase?.id]);
 
   const handleModeSwitch = async (mode: ModelMode) => {
     if (!activeCase || activeCase.model_mode === mode) return;
     setReanalyzing(true);
     setSaveMessage("");
+    setErrorMessage("");
     try {
       const updated = await reanalyzeCase(activeCase.id, mode, token);
       onCaseUpdated(updated);
-      setDiagCode(updated.top1_class);
+      if (!updated.doctor_diagnosis_code) {
+        setDiagCode(updated.top1_class);
+      }
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : "Failed to re-analyze case in selected mode."
+      );
     } finally {
       setReanalyzing(false);
     }
@@ -108,6 +117,7 @@ export const DoctorWorkspace: React.FC<DoctorWorkspaceProps> = ({
     if (!activeCase) return;
     setSaving(true);
     setSaveMessage("");
+    setErrorMessage("");
     const found = DIAGNOSIS_CATALOG.find((d) => d.code === diagCode);
     try {
       const updated = await submitDoctorReview(
@@ -123,16 +133,27 @@ export const DoctorWorkspace: React.FC<DoctorWorkspaceProps> = ({
       );
       onCaseUpdated(updated);
       setSaveMessage("Review saved and published to Patient Portal.");
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : "Failed to save clinical review."
+      );
     } finally {
       setSaving(false);
     }
   };
 
   const handleDelete = async (caseId: number) => {
-    await deleteCase(caseId, token);
-    onCaseDeleted(caseId);
-    if (selectedId === caseId) {
-      setSelectedId(null);
+    setErrorMessage("");
+    try {
+      await deleteCase(caseId, token);
+      onCaseDeleted(caseId);
+      if (selectedId === caseId) {
+        setSelectedId(null);
+      }
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : "Failed to delete case."
+      );
     }
   };
 
@@ -646,6 +667,13 @@ export const DoctorWorkspace: React.FC<DoctorWorkspaceProps> = ({
                       />
                     </div>
                   </div>
+
+                  {errorMessage && (
+                    <div className="flex items-center gap-2 text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">
+                      <AlertTriangle className="w-4 h-4 shrink-0" />
+                      <span>{errorMessage}</span>
+                    </div>
+                  )}
 
                   {saveMessage && (
                     <div className="flex items-center gap-2 text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">

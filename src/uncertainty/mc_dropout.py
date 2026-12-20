@@ -43,10 +43,14 @@ class MCDropoutEstimator:
         self._enable_dropout()
 
         samples = []
-        for _ in range(self.n_samples):
-            out = self.model(images, metadata, return_segmentation=False)
-            probs = out["probs"]
-            samples.append(probs)
+        try:
+            for _ in range(self.n_samples):
+                out = self.model(images, metadata, return_segmentation=False)
+                probs = out["probs"]
+                samples.append(probs)
+        finally:
+            # Always restore eval mode so subsequent deterministic TTA calls have dropout disabled
+            self.model.eval()
 
         # Shape: (T, Batch, Num_Classes)
         samples = torch.stack(samples, dim=0)

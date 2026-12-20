@@ -5,6 +5,7 @@ and Stage 6 (Grad-CAM + Score-CAM + Inside-Lesion Attribution Validation) for AP
 """
 
 import base64
+import threading
 from pathlib import Path
 from typing import Dict, Any, Optional
 import cv2
@@ -60,8 +61,31 @@ class CDSSInferenceService:
         self.visual_only = False
         self._loaded_mtime = -1.0
         self._loaded_mode = ""
+        self._lock = threading.RLock()
+
+    def _release_loaded_engines(self) -> None:
+        if self.gradcam_engine is not None:
+            try:
+                self.gradcam_engine.remove_hooks()
+            except Exception:
+                pass
+            self.gradcam_engine = None
+        if self.scorecam_engine is not None:
+            try:
+                self.scorecam_engine.remove_hooks()
+            except Exception:
+                pass
+            self.scorecam_engine = None
+        self.unc_estimator = None
+        self.model = None
+        if self.device.type == "cuda":
+            torch.cuda.empty_cache()
 
     def ensure_loaded(self, model_mode: str = "clinical_9"):
+        with self._lock:
+            self._ensure_loaded_unlocked(model_mode=model_mode)
+
+    def _ensure_loaded_unlocked(self, model_mode: str = "clinical_9"):
         if model_mode == "ham7_v29":
             ham_paths = [
                 self.project_root / "experiments/checkpoints/best_convnext384_ham7_v27.pt",
@@ -75,9 +99,7 @@ class CDSSInferenceService:
             if self.model is not None and mtime == self._loaded_mtime and self._loaded_mode == model_mode:
                 return
             if self.model is not None:
-                self.model = None
-                if self.device.type == "cuda":
-                    torch.cuda.empty_cache()
+                self._release_loaded_engines()
 
             self.val_transforms = get_val_transforms(img_size=(384, 384))
             c1 = torch.load(ham_paths[0], map_location=self.device, weights_only=False)
@@ -134,9 +156,7 @@ class CDSSInferenceService:
         if self.model is not None and mtime == self._loaded_mtime and self._loaded_mode == model_mode:
             return
         if self.model is not None:
-            self.model = None
-            if self.device.type == "cuda":
-                torch.cuda.empty_cache()
+            self._release_loaded_engines()
 
         has_ckpt = ckpt_path is not None and ckpt_path.exists()
         num_classes = 7
@@ -260,7 +280,34 @@ class CDSSInferenceService:
         filename: str = "",
         model_mode: str = "clinical_9",
     ) -> Dict[str, Any]:
-        self.ensure_loaded(model_mode=model_mode)
+        with self._lock:
+            return self._run_full_pipeline_unlocked(
+                orig_np=orig_np,
+                age=age,
+                sex=sex,
+                localization=localization,
+                is_custom_upload=is_custom_upload,
+                enable_color_constancy=enable_color_constancy,
+                enable_roi_crop=enable_roi_crop,
+                compute_score_cam=compute_score_cam,
+                filename=filename,
+                model_mode=model_mode,
+            )
+
+    def _run_full_pipeline_unlocked(
+        self,
+        orig_np: np.ndarray,
+        age: float = 55.0,
+        sex: str = "unknown",
+        localization: str = "unknown",
+        is_custom_upload: bool = True,
+        enable_color_constancy: bool = True,
+        enable_roi_crop: bool = True,
+        compute_score_cam: bool = False,
+        filename: str = "",
+        model_mode: str = "clinical_9",
+    ) -> Dict[str, Any]:
+        self._ensure_loaded_unlocked(model_mode=model_mode)
         assert self.model is not None, "Model failed to initialize"
         assert self.unc_estimator is not None, "MCDropout estimator failed to initialize"
         assert self.gradcam_engine is not None, "GradCAM engine failed to initialize"

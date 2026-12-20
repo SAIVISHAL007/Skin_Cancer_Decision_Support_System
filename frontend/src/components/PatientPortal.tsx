@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   AlertCircle,
   Calendar,
@@ -78,9 +78,20 @@ export const PatientPortal: React.FC<PatientPortalProps> = ({
   const [errorMsg, setErrorMsg] = useState("");
   const [successCode, setSuccessCode] = useState("");
 
+  useEffect(() => {
+    setPatientName(currentUser.full_name);
+  }, [currentUser.full_name]);
+
+  useEffect(() => {
+    return () => {
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+    };
+  }, [previewUrl]);
+
   const handleFileChange = (selected: File | null) => {
     setErrorMsg("");
     setSuccessCode("");
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
     setFile(selected);
     if (selected) {
       setPreviewUrl(URL.createObjectURL(selected));
