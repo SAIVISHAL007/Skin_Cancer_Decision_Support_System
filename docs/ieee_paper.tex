@@ -8,6 +8,7 @@
 \usepackage{booktabs}
 \usepackage{multirow}
 \usepackage{url}
+\usepackage{placeins}
 \graphicspath{{./}{paper_figures/}}
 
 \begin{document}
@@ -260,6 +261,8 @@ On an external 45-image real-world stress test (10 AK, 10 BCC, 11 MEL, 10 SCC, p
 \label{tab:lit}
 \centering
 \scriptsize
+\setlength{\tabcolsep}{3pt}
+\resizebox{\columnwidth}{!}{%
 \begin{tabular}{llcccc}
 \toprule
 \textbf{Study} & \textbf{Task / Data} & \textbf{Split} & \textbf{Acc / Bal} & \textbf{AUC} & \textbf{2-Way UI} \\
@@ -276,12 +279,14 @@ Supriya~\cite{supriya2026} & 7c HAM10000 + SMOTE & Img Split & 96.15\% Acc & ---
 \textbf{Ours (Tr.\ A@80\%)} & \textbf{7c Selective Triage} & \textbf{0-Lesion} & \textbf{96.37\%} & \textbf{.9822} & \textbf{Yes} \\
 \textbf{Ours (Tr.\ B)} & \textbf{9c 7-Dataset (24.2k)} & \textbf{0-Group} & \textbf{79.26\%} & \textbf{.9731} & \textbf{Yes} \\
 \bottomrule
-\end{tabular}
+\end{tabular}%
+}
 \end{table}
 
 \section{Limitations and Conclusion}
 Key limitations include inability to directly classify ultra-rare out-of-taxonomy malignancies (such as MCC, which must be deferred via uncertainty flags), lower Top-1 accuracy on diverse skin phototypes in Fitzpatrick17k ($69.94\%$) and uncropped wide-field photographs ($56.1\%$ Top-1, $82.9\%$ Top-3), and the need for prospective multi-center reader trials. In conclusion, pairing a group-disjoint $384\times 384$ Dual-Track ConvNeXt--Swin ensemble (\textbf{88.93\%} Top-1 / \textbf{0.9822} AUC; \textbf{96.37\%--98.00\%} under selective triage) with a 7-dataset 9-class clinical ensemble (\textbf{79.26\%} Top-1, \textbf{97.03\%} Top-3, \textbf{0.0264} ECE) and an authenticated Two-Way Patient--Physician Portal prevents demographic logit bias while delivering transparent, dermatologist-in-the-loop triage.
 
+\FloatBarrier
 \begin{thebibliography}{18}
 \bibitem{naeem2026} M. A. Naeem, S. Yang, M. A. Saleem, A. Javeed, and T. Ahmad, ``A hybrid approach for accurate skin lesion segmentation using LEDNet and Swin-UMamba,'' \textit{Scientific Reports}, vol. 16, art. no. 5415, Feb. 2026, doi: 10.1038/s41598-026-38056-y.
 \bibitem{islam2026} S. Islam, G. C. Wishart, J. Walls, P. Hall, A. G. Seco de Herrera, J. Q. Gan, and H. Raza, ``Advancing skin cancer detection through deep learning and fusion of patient metadata and skin lesion images,'' \textit{Scientific Reports}, vol. 16, art. no. 1968, Jan. 2026, doi: 10.1038/s41598-025-26392-4.
