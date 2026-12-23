@@ -8,6 +8,7 @@
 \usepackage{booktabs}
 \usepackage{multirow}
 \usepackage{url}
+\graphicspath{{./}{paper_figures/}}
 
 \begin{document}
 
@@ -46,7 +47,7 @@ Translating deep learning classifiers from benchmark scripts to clinical decisio
     \item \textbf{Unselective Inference Without Clinical Triage:} Most research prototypes output forced classifications without calibrated abstention thresholds, multi-patient account isolation, or dermatologist sign-off loops.
 \end{enumerate}
 
-\textbf{Contributions:} This study delivers: (i) a **group-disjoint Dual-Track $384\times 384$ visual ensemble** combining convolutional (`ConvNeXt`) and shifted-window transformer (`Swin-Base`) backbones with 8-view Dihedral $D_4$ TTA across $1,997$ HAM10000 images (Track~A) and $5,496$ unseen multi-domain images from 7 datasets (Track~B); (ii) a **cross-dataset MD5 and perceptual-hash (`dHash`) leakage audit** across all $24,185$ images alongside **1-view vs.\ 8-TTA ablations** and **RTX~3050 latency/VRAM benchmarks**; (iii) **uncertainty-guided selective triage** quantifying malignant false-negative interception; and (iv) an operational **Two-Way Patient--Physician Web Portal** isolating private patient histories while powering dermatologist review.
+\textbf{Contributions:} This study delivers: (i) a \textbf{group-disjoint Dual-Track $384\times 384$ visual ensemble} combining convolutional (\texttt{ConvNeXt}) and shifted-window transformer (\texttt{Swin-Base}) backbones with 8-view Dihedral $D_4$ TTA across $1,997$ HAM10000 images (Track~A) and $5,496$ unseen multi-domain images from 7 datasets (Track~B); (ii) a \textbf{cross-dataset MD5 and perceptual-hash (\texttt{dHash}) leakage audit} across all $24,185$ images alongside \textbf{1-view vs.\ 8-TTA ablations} and \textbf{RTX~3050 latency/VRAM benchmarks}; (iii) \textbf{uncertainty-guided selective triage} quantifying malignant false-negative interception; and (iv) an operational \textbf{Two-Way Patient--Physician Web Portal} isolating private patient histories while powering dermatologist review.
 
 \section{Related Work}
 \textbf{Edge-Guided Lesion Segmentation:} Naeem et al.~\cite{naeem2026} proposed a hybrid LEDNet and Swin-UMamba segmentation architecture combining a Difference Analysis Module (DAM) and Edge Guidance Module (EGM), reporting Dice Similarity Coefficients (DSC) of $0.9734$ on ISIC-2017, $0.9753$ on ISIC-2018, and $0.9801$ on $\text{PH}^2$. While focused solely on segmentation rather than multi-class disease prediction, their boundary-isolation principle motivates our Stage-1/2 lesion ROI extraction and inside-lesion attribution verification.
@@ -59,24 +60,24 @@ Translating deep learning classifiers from benchmark scripts to clinical decisio
 
 \begin{figure*}[t]
 \centering
-\includegraphics[width=0.96\textwidth]{paper_figures/fig1_architecture.png}
+\includegraphics[width=0.96\textwidth]{fig1_architecture.png}
 \caption{System architecture of the Deep Learning Based Clinical Decision Support System for Skin Cancer Diagnosis, separating data intake, the visual-only Dual-Track PyTorch inference engine, and the Two-Way Clinical Portal (\texttt{/doctor} and \texttt{/patient}).}
 \label{fig:arch}
 \end{figure*}
 
 \begin{figure*}[t]
 \centering
-\includegraphics[width=0.96\textwidth]{paper_figures/fig1b_methodology_pipeline.png}
+\includegraphics[width=0.96\textwidth]{fig1b_methodology_pipeline.png}
 \caption{End-to-end runtime inference and selective deferral methodology implemented in \texttt{api/inference\_service.py}, illustrating zeroed metadata logits, lesion ROI isolation, Shades-of-Gray color constancy with TTA blending, MC Dropout epistemic uncertainty, and specialist triage gating.}
 \label{fig:method}
 \end{figure*}
 
 Figs.~\ref{fig:arch} and~\ref{fig:method} illustrate the overall system architecture and runtime inference methodology.
 
-\subsection{Zero-Leakage Multi-Domain Data & Hash Audit}
+\subsection{Zero-Leakage Multi-Domain Data \& Hash Audit}
 We unify $24,185$ images ($18,689$ train / $5,496$ held-out validation) across 7 public repositories (Table~\ref{tab:datasets}): HAM10000~\cite{tschandl2018}, Fitzpatrick17k~\cite{groh2021fitz}, ISIC Step-2~\cite{codella2019isic}, PAD-UFES-20 smartphone images~\cite{pacheco2020pad}, Derm7pt~\cite{kawahara2019derm7pt}, ISIC Rare Malignancies, and ISIC 9-Class curated cases. In Derm7pt, paired clinical and dermoscopic views per patient follow the official patient-grouped partition where the combined validation/test cohorts ($1,168$ images) exceed the training cohort ($806$ images) to preserve strict patient separation.
 
-Programmatic split assertions confirm **$0$ overlap** between training and validation partitions on \texttt{group\_id}, \texttt{source\_image\_id}, and \texttt{image\_path}, and **$0$ overlap** between HAM10000 validation IDs/groups and all other training sets. To verify cross-archive integrity down to pixel content, we ran an **MD5 and 64-bit perceptual hash (\texttt{dHash}) audit** across all $24,185$ files: exact MD5 overlap between HAM10000 validation ($n=1,997$) and all non-HAM10000 training images is **$0$ ($0.00\%$)** with only $4$ perceptual \texttt{dHash} collisions ($0.20\%$); across all 7 combined datasets, only $8$ exact MD5 ($0.03\%$) and $59$ \texttt{dHash} ($0.24\%$) near-duplicate collisions exist between train and validation. All datasets are publicly released under academic research licenses (CC-BY-NC / CC0 / academic data use agreements) and anonymized prior to ingestion.
+Programmatic split assertions confirm \textbf{$0$ overlap} between training and validation partitions on \texttt{group\_id}, \texttt{source\_image\_id}, and \texttt{image\_path}, and \textbf{$0$ overlap} between HAM10000 validation IDs/groups and all other training sets. To verify cross-archive integrity down to pixel content, we ran an \textbf{MD5 and 64-bit perceptual hash (\texttt{dHash}) audit} across all $24,185$ files: exact MD5 overlap between HAM10000 validation ($n=1,997$) and all non-HAM10000 training images is \textbf{$0$ ($0.00\%$)} with only $4$ perceptual \texttt{dHash} collisions ($0.20\%$); across all 7 combined datasets, only $8$ exact MD5 ($0.03\%$) and $59$ \texttt{dHash} ($0.24\%$) near-duplicate collisions exist between train and validation. All datasets are publicly released under academic research licenses (CC-BY-NC / CC0 / academic data use agreements) and anonymized prior to ingestion.
 
 \begin{table}[htbp]
 \caption{Zero-Leakage Multi-Domain Dataset \& Class Distribution}
@@ -104,7 +105,7 @@ ISIC 9-Class Subset & Dermoscopy + Clinical & 721 & 44 & 765 \\
 \end{tabular}
 \end{table}
 
-\subsection{Dual-Track $384\times 384$ Backbones & 8-View $D_4$ TTA}
+\subsection{Dual-Track $384\times 384$ Backbones \& 8-View $D_4$ TTA}
 All classifiers operate at native $384\times 384$ resolution initialized from ImageNet-22k pretrained backbones (\texttt{drop\_path\_rate} $=0.20$): \texttt{ConvNeXt-Small} ($D=768$), \texttt{Swin-Base} ($12\times 12$ windows, $D=1024$), and \texttt{ConvNeXt-Base} ($D=1024$). Metadata vectors are architecturally zeroed during neural forward passes so logits depend strictly on visual morphology, preventing demographic shortcut learning while reserving patient context for the reviewing clinician. At inference, each model $m$ averages predictions over all 8 dihedral $D_4$ symmetries:
 \begin{equation}
 \bar{\mathbf{p}}^{(m)}(\mathbf{x}) = \frac{1}{8}\sum_{g \in D_4} \mathbf{p}^{(m)}(g \cdot \mathbf{x}), \qquad \mathbf{p}_{\text{ens}}(\mathbf{x}) = \sum_{m=1}^{M} w_m\,\bar{\mathbf{p}}^{(m)}(\mathbf{x}).
@@ -140,20 +141,20 @@ M3: ConvNeXt-Base & 87.98\% & 77.61\% & 81.24\% & 0.9790 & 97.10\% & 99.10\% & 0
 
 \begin{figure*}[t]
 \centering
-\includegraphics[width=0.95\textwidth]{paper_figures/fig2_confusion_matrices.png}
+\includegraphics[width=0.95\textwidth]{fig2_confusion_matrices.png}
 \caption{Row-normalized confusion matrices on unseen zero-leakage validation data: (a) Track~A 7-class HAM10000 3-model ensemble ($n=1,997$) and (b) Track~B 9-class multi-domain ensemble across all 7 datasets ($n=5,496$).}
 \label{fig:cm}
 \end{figure*}
 
 \begin{figure*}[t]
 \centering
-\includegraphics[width=0.95\textwidth]{paper_figures/fig3_roc_curves.png}
+\includegraphics[width=0.95\textwidth]{fig3_roc_curves.png}
 \caption{One-vs-rest per-class ROC curves under 8-view $D_4$ TTA: (a) Track~A on HAM10000 ($\text{Macro AUC}=0.9822$, with BCC $0.997$, DF $0.997$, VASC $1.000$) and (b) Track~B across 9 classes on $5,496$ multi-domain images ($\text{Macro AUC}=0.9731$, including invasive SCC $0.969$ and RASH $0.993$).}
 \label{fig:roc}
 \end{figure*}
 
 \subsection{Track B: 9-Class Multi-Domain Generalization ($n=5,496$)}
-Across all $5,496$ unseen multi-domain images, standalone `ConvNeXt-Small` and `Swin-Base` score $78.82\%$ ($\text{AUC}=0.9684$, $\text{ECE}=0.0360$, $\text{AURC}=0.0747$) and $76.29\%$ ($\text{AUC}=0.9681$, $\text{ECE}=0.0138$, $\text{AURC}=0.0834$). Their 50/50 ensemble achieves \textbf{79.26\%} Top-1 (95\% CI: $78.15\%$--$80.33\%$, $p=2.84\times 10^{-13}$ vs.\ `Swin-Base`), \textbf{92.94\%} Top-2, \textbf{97.03\%} Top-3, \textbf{76.16\%} Balanced Accuracy, \textbf{75.49\%} Macro F1, \textbf{0.9731} Macro ROC-AUC, \textbf{0.0264} ECE, and \textbf{0.0655} AURC.
+Across all $5,496$ unseen multi-domain images, standalone \texttt{ConvNeXt-Small} and \texttt{Swin-Base} score $78.82\%$ ($\text{AUC}=0.9684$, $\text{ECE}=0.0360$, $\text{AURC}=0.0747$) and $76.29\%$ ($\text{AUC}=0.9681$, $\text{ECE}=0.0138$, $\text{AURC}=0.0834$). Their 50/50 ensemble achieves \textbf{79.26\%} Top-1 (95\% CI: $78.15\%$--$80.33\%$, $p=2.84\times 10^{-13}$ vs.\ \texttt{Swin-Base}), \textbf{92.94\%} Top-2, \textbf{97.03\%} Top-3, \textbf{76.16\%} Balanced Accuracy, \textbf{75.49\%} Macro F1, \textbf{0.9731} Macro ROC-AUC, \textbf{0.0264} ECE, and \textbf{0.0655} AURC.
 
 Table~\ref{tab:perclass} details per-class metrics across both tracks (Figs.~\ref{fig:cm} and~\ref{fig:roc}). Invasive \textbf{SCC} ($n=293$) reaches $70.65\%$ sensitivity, $96.92\%$ specificity, and $0.9691$ AUC, while \textbf{RASH} ($n=500$) reaches $85.40\%$ sensitivity and $0.9926$ AUC. Melanoma sensitivity rises from $67.87\%$ on dermoscopy-only Track~A ($n=221$) to \textbf{74.42\%} on multi-domain Track~B ($n=774$). Cross-dataset generalization (Table~\ref{tab:domains}, Fig.~\ref{fig:sel}b) confirms \textbf{98.04\%} Top-3 capture on smartphone clinical photos (PAD-UFES-20, $78.91\%$ Top-1) and \textbf{97.95\%} on Derm7pt, while Fitzpatrick17k ($69.94\%$ Top-1, $91.32\%$ Top-3) highlights remaining domain-shift challenges across diverse skin phototypes.
 
@@ -202,7 +203,7 @@ ISIC 9-Class Subset & 44 & 68.18\% & 84.09\% & 54.91\% \\
 \end{tabular}
 \end{table}
 
-\subsection{Ablations, Selective Malignant Deferral & Hardware Profile}
+\subsection{Ablations, Selective Malignant Deferral \& Hardware Profile}
 Table~\ref{tab:ablation} isolates the empirical impact of 8-view $D_4$ TTA over single-view inference across every Track~A model: 8-TTA improves solo Top-1 by $+0.40\%$ to $+1.10\%$ and Balanced Accuracy by up to $+2.74\%$, lifting the 3-model ensemble from $88.38\%$ to \textbf{88.93\%} while reducing Brier score ($0.1655 \to 0.1620$) and AURC ($0.0255 \to 0.0245$). Measured on an NVIDIA GeForce RTX~3050 (6~GB VRAM), Track~B ($137.09\text{M}$ params) executes in $38.4\text{ ms/img}$ (1-view) and $309.1\text{ ms/img}$ (8-TTA) using $1,241.0\text{ MB}$ peak VRAM; Track~A ($225.09\text{M}$ params) runs in $57.1\text{ ms/img}$ (1-view) and $440.5\text{ ms/img}$ (8-TTA) using $1,457.6\text{ MB}$ peak VRAM.
 
 \begin{table}[htbp]
@@ -224,18 +225,19 @@ M3: ConvNeXt-Base & 87.58\% & 87.98\% (+0.40) & 77.61\% (+0.52) & 0.0264 \\
 
 \begin{figure*}[t]
 \centering
-\includegraphics[width=0.95\textwidth]{paper_figures/fig4_selective_and_domains.png}
+\includegraphics[width=0.95\textwidth]{fig4_selective_and_domains.png}
 \caption{(a) Uncertainty-guided selective prediction coverage--accuracy curves as borderline lesions are referred to the \texttt{/doctor} queue. (b) Track~B unseen Top-1 accuracy and Top-3 differential capture across dermoscopic and smartphone clinical cohorts.}
 \label{fig:sel}
 \end{figure*}
 
-Table~\ref{tab:selective} and Fig.~\ref{fig:sel}a quantify selective triage deferral. At $80\%$ automated coverage ($20\%$ lowest-confidence cases referred to `/doctor`), Track~A retained Top-1 rises to \textbf{96.37\%} (\textbf{98.00\%} at $70\%$) and intercepts **$66/104$ ($63.5\%$)** of malignant/pre-malignant (`AK`/`BCC`/`MEL`) false-negative errors ($84/104 = 80.8\%$ at $70\%$ coverage). On Track~B, $20\%$ deferral lifts Top-1 to \textbf{87.47\%} (\textbf{90.64\%} at $70\%$) and intercepts **$288/561$ ($51.3\%$)** of malignant (`AK`/`BCC`/`MEL`/`SCC`) errors ($375/561 = 66.8\%$ at $70\%$).
+Table~\ref{tab:selective} and Fig.~\ref{fig:sel}a quantify selective triage deferral. At $80\%$ automated coverage ($20\%$ lowest-confidence cases referred to \texttt{/doctor}), Track~A retained Top-1 rises to \textbf{96.37\%} (\textbf{98.00\%} at $70\%$) and intercepts \textbf{$66/104$ ($63.5\%$)} of malignant/pre-malignant (\texttt{AK}/\texttt{BCC}/\texttt{MEL}) false-negative errors ($84/104 = 80.8\%$ at $70\%$ coverage). On Track~B, $20\%$ deferral lifts Top-1 to \textbf{87.47\%} (\textbf{90.64\%} at $70\%$) and intercepts \textbf{$288/561$ ($51.3\%$)} of malignant (\texttt{AK}/\texttt{BCC}/\texttt{MEL}/\texttt{SCC}) errors ($375/561 = 66.8\%$ at $70\%$).
 
 \begin{table}[htbp]
-\caption{Selective Prediction & Malignant False-Negative Interception}
+\caption{Selective Prediction \& Malignant False-Negative Interception}
 \label{tab:selective}
 \centering
 \scriptsize
+\setlength{\tabcolsep}{3.2pt}
 \begin{tabular}{c|ccc|ccc}
 \toprule
 \textbf{Cov.} & \multicolumn{3}{c|}{\textbf{Track A: HAM10000 ($n=1,997$)}} & \multicolumn{3}{c}{\textbf{Track B: All 7 Datasets ($n=5,496$)}} \\
