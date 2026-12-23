@@ -21,10 +21,8 @@ Lekkala Pushpa\textsuperscript{1},
 Chelluri Sai Vishal\textsuperscript{1},
 Mondi Naga Durgaramesh\textsuperscript{1},
 Bodasingi Devi Sri Prasad\textsuperscript{1}, and
-M. Sundarababu\textsuperscript{2}}
-\IEEEauthorblockA{\textsuperscript{1}\textit{Department of Computer Science and Engineering (AI \& ML), Anil Neerukonda Institute of Technology \& Sciences (ANITS), Visakhapatnam, India}\\
-\textsuperscript{2}\textit{Assistant Professor, Department of Computer Science and Engineering (AI \& ML), ANITS, Visakhapatnam, India}\\
-Code Availability: \url{https://github.com/SAIVISHAL007/Skin_Cancer_Decision_Support_System}}
+M. Sundarababu\textsuperscript{1}}
+\IEEEauthorblockA{\textsuperscript{1}\textit{Dept. of Computer Science and Engineering (AI \& ML), Anil Neerukonda Institute of Technology \& Sciences, Visakhapatnam, India}}
 }
 
 \maketitle
@@ -277,13 +275,19 @@ Supriya~\cite{supriya2026} & 7c HAM10000 + SMOTE & Img Split & 96.15\% Acc & ---
 }
 \end{table}
 
-\section{Limitations and Conclusion}
-This study has three main limitations: ultra-rare out-of-taxonomy cancers such as MCC cannot be predicted directly and must be caught by uncertainty deferral, Top-1 accuracy drops on diverse skin tones in Fitzpatrick17k ($69.94\%$) and uncropped wide-field photos ($56.1\%$ Top-1, $82.9\%$ Top-3), and prospective multi-center reader trials are still needed before clinical deployment. Overall, combining a group-disjoint $384\times 384$ Dual-Track ConvNeXt--Swin ensemble (88.93\% Top-1 / 0.9822 AUC; 96.37\%--98.00\% under selective triage) with a 7-dataset 9-class clinical ensemble (79.26\% Top-1, 97.03\% Top-3, 0.0264 ECE) and an authenticated Two-Way Patient--Physician Portal avoids demographic logit bias while supporting practical dermatologist-in-the-loop triage.
+\section{Analysis and Discussion}
+The results highlight three practical findings. First, enforcing strict lesion-level grouping on HAM10000 yields 88.93\% Top-1 accuracy rather than the 95\%--96\% reported on ungrouped splits, because borderline early melanoma (MEL) and benign nevi (NV) share overlapping dermoscopic patterns (26\% of Track~A MEL cases are predicted as NV). Second, 8-view $D_4$ TTA and model ensembling consistently improve calibration and ranking (0.9822 AUC, 99.20\% Top-3), which directly enables uncertainty-based deferral to catch 63.5\%--80.8\% of malignant misses at 80\%--70\% coverage. Third, keeping patient metadata out of neural logits eliminates demographic shortcutting while still giving clinicians age, sex, and anatomical site inside the deployed Two-Way Portal~\cite{repo}.
+
+\section{Limitations and Future Work}
+Three main limitations remain. Ultra-rare out-of-taxonomy cancers such as MCC cannot be predicted directly and must be routed through uncertainty flags. Performance also drops on diverse skin phototypes in Fitzpatrick17k ($69.94\%$ Top-1) and uncropped wide-field photos ($56.1\%$ Top-1, $82.9\%$ Top-3). Future work will incorporate multi-center prospective reader studies and skin-tone balanced calibration.
+
+\section{Conclusion}
+Combining a group-disjoint $384\times 384$ Dual-Track ConvNeXt--Swin ensemble (88.93\% Top-1 / 0.9822 AUC; 96.37\%--98.00\% under selective triage) with a 7-dataset 9-class clinical ensemble (79.26\% Top-1, 97.03\% Top-3, 0.0264 ECE) and an authenticated Two-Way Patient--Physician Portal~\cite{repo} avoids demographic logit bias while supporting transparent, dermatologist-in-the-loop triage.
 
 \FloatBarrier
 \raggedbottom
 \renewcommand{\IEEEbibitemsep}{2pt}
-\begin{thebibliography}{18}
+\begin{thebibliography}{19}
 \bibitem{naeem2026} M. A. Naeem, S. Yang, M. A. Saleem, A. Javeed, and T. Ahmad, ``A hybrid approach for accurate skin lesion segmentation using LEDNet and Swin-UMamba,'' \textit{Scientific Reports}, vol. 16, art. no. 5415, Feb. 2026, doi: 10.1038/s41598-026-38056-y.
 \bibitem{islam2026} S. Islam, G. C. Wishart, J. Walls, P. Hall, A. G. Seco de Herrera, J. Q. Gan, and H. Raza, ``Advancing skin cancer detection through deep learning and fusion of patient metadata and skin lesion images,'' \textit{Scientific Reports}, vol. 16, art. no. 1968, Jan. 2026, doi: 10.1038/s41598-025-26392-4.
 \bibitem{khasanah2026} N. Khasanah, T. Hidayat, E. Firasari, L. Kurniawati, and E. H. Hermaliani, ``Deep learning architecture optimization for skin cancer image classification on multi-source dataset,'' \textit{Int. J. Robot. Control Syst. (IJRCS)}, vol. 6, no. 1, pp. 507--527, Feb. 2026, doi: 10.31763/ijrcs.v6i1.2424.
@@ -302,6 +306,7 @@ This study has three main limitations: ultra-rare out-of-taxonomy cancers such a
 \bibitem{gal2016} Y. Gal and Z. Ghahramani, ``Dropout as a Bayesian approximation: Representing model uncertainty in deep learning,'' in \textit{Proc. ICML}, 2016, pp. 1050--1059.
 \bibitem{selvaraju2017} R. R. Selvaraju \textit{et al.}, ``Grad-CAM: Visual explanations from deep networks via gradient-based localization,'' in \textit{Proc. IEEE ICCV}, 2017, pp. 618--626.
 \bibitem{wang2020} H. Wang \textit{et al.}, ``Score-CAM: Score-weighted visual explanations for convolutional neural networks,'' in \textit{Proc. IEEE/CVF CVPR Workshops}, 2020, pp. 24--25.
+\bibitem{repo} C. S. Vishal, L. Pushpa, M. N. Durgaramesh, B. D. S. Prasad, and M. Sundarababu, ``Skin Cancer Decision Support System: Dual-Track 384px CDSS and Two-Way Portal,'' \url{https://github.com/SAIVISHAL007/Skin_Cancer_Decision_Support_System}, 2026, source code available at GitHub.
 \end{thebibliography}
 
 \end{document}
