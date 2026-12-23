@@ -60,11 +60,18 @@ Translating deep learning classifiers from benchmark scripts to clinical decisio
 \begin{figure*}[t]
 \centering
 \includegraphics[width=0.96\textwidth]{paper_figures/fig1_architecture.png}
-\caption{End-to-end architecture of the proposed Deep Learning Based Clinical Decision Support System for Skin Cancer Diagnosis. Track~A benchmarks 7-class HAM10000 dermoscopy; Track~B generalizes across 7 clinical and dermoscopic datasets spanning 9 classes (adding SCC and RASH). Metadata are excluded from neural logits and reserved for physician reference inside the Two-Way Portal.}
+\caption{System architecture of the Deep Learning Based Clinical Decision Support System for Skin Cancer Diagnosis, separating data intake, the visual-only Dual-Track PyTorch inference engine, and the Two-Way Clinical Portal (\texttt{/doctor} and \texttt{/patient}).}
 \label{fig:arch}
 \end{figure*}
 
-Fig.~\ref{fig:arch} illustrates the four-stage clinical decision support pipeline.
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.96\textwidth]{paper_figures/fig1b_methodology_pipeline.png}
+\caption{End-to-end runtime inference and selective deferral methodology implemented in \texttt{api/inference\_service.py}, illustrating zeroed metadata logits, lesion ROI isolation, Shades-of-Gray color constancy with TTA blending, MC Dropout epistemic uncertainty, and specialist triage gating.}
+\label{fig:method}
+\end{figure*}
+
+Figs.~\ref{fig:arch} and~\ref{fig:method} illustrate the overall system architecture and runtime inference methodology.
 
 \subsection{Zero-Leakage Multi-Domain Data & Hash Audit}
 We unify $24,185$ images ($18,689$ train / $5,496$ held-out validation) across 7 public repositories (Table~\ref{tab:datasets}): HAM10000~\cite{tschandl2018}, Fitzpatrick17k~\cite{groh2021fitz}, ISIC Step-2~\cite{codella2019isic}, PAD-UFES-20 smartphone images~\cite{pacheco2020pad}, Derm7pt~\cite{kawahara2019derm7pt}, ISIC Rare Malignancies, and ISIC 9-Class curated cases. In Derm7pt, paired clinical and dermoscopic views per patient follow the official patient-grouped partition where the combined validation/test cohorts ($1,168$ images) exceed the training cohort ($806$ images) to preserve strict patient separation.
