@@ -1,0 +1,502 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>System Architecture &amp; Workflow — Skin Cancer CDSS</title>
+<style>
+  :root {
+    --bg: #f8fafc;
+    --card: #ffffff;
+    --ink: #0f172a;
+    --muted: #475569;
+    --line: #cbd5e1;
+    --blue: #2563eb;
+    --blue-bg: #eff6ff;
+    --amber: #d97706;
+    --amber-bg: #fffbeb;
+    --purple: #7c3aed;
+    --purple-bg: #f5f3ff;
+    --rose: #e11d48;
+    --rose-bg: #fff1f2;
+    --green: #059669;
+    --green-bg: #ecfdf5;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 18px 22px 28px;
+    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+    background: var(--bg);
+    color: var(--ink);
+  }
+  .header {
+    max-width: 1380px;
+    margin: 0 auto 12px;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+  }
+  .title-wrap h1 {
+    margin: 0;
+    font-size: 19px;
+    font-weight: 700;
+    color: var(--ink);
+  }
+  .title-wrap p {
+    margin: 3px 0 0;
+    font-size: 12.5px;
+    color: var(--muted);
+  }
+  .controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .btn {
+    border: 1px solid #cbd5e1;
+    background: #ffffff;
+    color: #1e293b;
+    padding: 6px 11px;
+    border-radius: 6px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+  .btn:hover { background: #f1f5f9; border-color: #94a3b8; }
+  .btn.active { background: #0f172a; color: #ffffff; border-color: #0f172a; }
+  .btn.play { background: #2563eb; color: #ffffff; border-color: #2563eb; }
+  .btn.play:hover { background: #1d4ed8; }
+
+  .board {
+    max-width: 1380px;
+    margin: 0 auto;
+    background: #ffffff;
+    border: 1px solid #cbd5e1;
+    border-radius: 10px;
+    padding: 16px;
+    position: relative;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: 1.05fr 1.15fr 1.65fr 1.15fr 1.0fr;
+    gap: 16px;
+    position: relative;
+    z-index: 2;
+  }
+  .zone {
+    border: 1.5px solid #cbd5e1;
+    border-radius: 8px;
+    padding: 10px;
+    background: #fafafa;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    transition: opacity 0.25s ease, box-shadow 0.25s ease, transform 0.25s ease;
+  }
+  .zone.dim { opacity: 0.35; }
+  .zone.focus {
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.25);
+    transform: translateY(-2px);
+    opacity: 1;
+  }
+  .zone-title {
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    text-align: center;
+    padding-bottom: 4px;
+    border-bottom: 1px solid #e2e8f0;
+  }
+  .z-blue { border-color: #93c5fd; background: #f8fafc; }
+  .z-blue .zone-title { color: #1e40af; }
+  .z-amber { border-color: #fcd34d; background: #fffdf5; }
+  .z-amber .zone-title { color: #92400e; }
+  .z-purple { border-color: #c4b5fd; background: #faf8ff; }
+  .z-purple .zone-title { color: #5b21b6; }
+  .z-rose { border-color: #fda4af; background: #fff8f9; }
+  .z-rose .zone-title { color: #9f1239; }
+  .z-green { border-color: #6ee7b7; background: #f7fefb; }
+  .z-green .zone-title { color: #065f46; }
+
+  .node {
+    background: #ffffff;
+    border: 1.3px solid #94a3b8;
+    border-radius: 7px;
+    padding: 9px 10px;
+    font-size: 11.4px;
+    line-height: 1.42;
+    position: relative;
+  }
+  .node h3 {
+    margin: 0 0 5px;
+    font-size: 12px;
+    font-weight: 700;
+    color: #0f172a;
+    border-bottom: 1px solid #f1f5f9;
+    padding-bottom: 3px;
+  }
+  .node ul {
+    margin: 0;
+    padding-left: 15px;
+  }
+  .node li { margin-bottom: 2px; }
+  .n-blue { border-color: #3b82f6; background: var(--blue-bg); }
+  .n-amber { border-color: #d97706; background: var(--amber-bg); }
+  .n-purple { border-color: #7c3aed; background: var(--purple-bg); }
+  .n-rose { border-color: #e11d48; background: var(--rose-bg); }
+  .n-green { border-color: #059669; background: var(--green-bg); }
+
+  .tag {
+    display: inline-block;
+    font-family: Consolas, monospace;
+    font-size: 10.5px;
+    background: rgba(15, 23, 42, 0.07);
+    padding: 1px 4px;
+    border-radius: 3px;
+    font-weight: 600;
+  }
+  .flow-strip {
+    margin-top: 12px;
+    border: 1px dashed #64748b;
+    border-radius: 7px;
+    padding: 8px 12px;
+    background: #f8fafc;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    font-size: 11.5px;
+  }
+  .flow-badge {
+    font-weight: 700;
+    color: #1d4ed8;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .pulse-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: #2563eb;
+    display: inline-block;
+    animation: pulse 1.4s infinite ease-in-out;
+  }
+  @keyframes pulse {
+    0% { transform: scale(0.85); opacity: 0.5; box-shadow: 0 0 0 0 rgba(37,99,235,0.5); }
+    70% { transform: scale(1.15); opacity: 1; box-shadow: 0 0 0 8px rgba(37,99,235,0); }
+    100% { transform: scale(0.85); opacity: 0.5; box-shadow: 0 0 0 0 rgba(37,99,235,0); }
+  }
+
+  .bottom-bar {
+    margin-top: 12px;
+    display: grid;
+    grid-template-columns: 1.2fr 1.2fr 1.6fr;
+    gap: 12px;
+  }
+  .subcard {
+    border: 1px solid #cbd5e1;
+    border-radius: 7px;
+    padding: 9px 11px;
+    background: #f8fafc;
+    font-size: 11.2px;
+    line-height: 1.42;
+  }
+  .subcard h4 {
+    margin: 0 0 4px;
+    font-size: 11.5px;
+    font-weight: 700;
+    color: #1e293b;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+  }
+  .narrator {
+    max-width: 1380px;
+    margin: 12px auto 0;
+    background: #0f172a;
+    color: #f8fafc;
+    border-radius: 8px;
+    padding: 11px 15px;
+    font-size: 13px;
+    line-height: 1.45;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .narrator strong { color: #93c5fd; }
+
+  /* Animated connector arrows between columns */
+  .arrow-bar {
+    max-width: 1380px;
+    margin: 0 auto 8px;
+    display: grid;
+    grid-template-columns: 1.05fr 1.15fr 1.65fr 1.15fr 1.0fr;
+    gap: 16px;
+    text-align: center;
+    font-size: 11px;
+    font-weight: 700;
+    color: #475569;
+  }
+  .step-pill {
+    background: #e2e8f0;
+    border-radius: 999px;
+    padding: 3px 8px;
+    display: inline-block;
+    transition: all 0.2s ease;
+  }
+  .step-pill.on {
+    background: #2563eb;
+    color: #ffffff;
+  }
+
+  @media (max-width: 1120px) {
+    .grid, .bottom-bar, .arrow-bar { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+
+<div class="header">
+  <div class="title-wrap">
+    <h1>Deep Learning Based Clinical Decision Support System for Skin Cancer Diagnosis</h1>
+    <p>Interactive System Architecture &amp; End-to-End Runtime Workflow (ANITS — Dept. of CSE AI &amp; ML)</p>
+  </div>
+  <div class="controls">
+    <button class="btn play" id="btnPlay" onclick="togglePlay()">Play Walkthrough</button>
+    <button class="btn active" data-step="0" onclick="setStep(0)">All Stages</button>
+    <button class="btn" data-step="1" onclick="setStep(1)">1. Data &amp; Intake</button>
+    <button class="btn" data-step="2" onclick="setStep(2)">2. ROI &amp; Color</button>
+    <button class="btn" data-step="3" onclick="setStep(3)">3. Dual-Track AI</button>
+    <button class="btn" data-step="4" onclick="setStep(4)">4. Safety &amp; XAI</button>
+    <button class="btn" data-step="5" onclick="setStep(5)">5. Two-Way Portal</button>
+  </div>
+</div>
+
+<div class="arrow-bar">
+  <div><span class="step-pill" id="pill1">Stage 1: Zero-Leak Intake &rarr;</span></div>
+  <div><span class="step-pill" id="pill2">Stage 2: ROI &amp; Shades-of-Gray &rarr;</span></div>
+  <div><span class="step-pill" id="pill3">Stage 3: 384px Visual Ensembles &rarr;</span></div>
+  <div><span class="step-pill" id="pill4">Stage 4: Uncertainty &amp; XAI &rarr;</span></div>
+  <div><span class="step-pill" id="pill5">Stage 5: Clinical Sign-Off</span></div>
+</div>
+
+<div class="board">
+  <div class="grid">
+    <!-- ZONE 1 -->
+    <div class="zone z-blue" id="z1">
+      <div class="zone-title">1. Data &amp; Patient Intake</div>
+      <div class="node n-blue">
+        <h3>Lesion Image Upload</h3>
+        <ul>
+          <li>Dermoscopy, Clinical, or Smartphone RGB <span class="tag">[H&times;W&times;3]</span></li>
+          <li>Submitted from <span class="tag">/patient</span> or benchmark evaluation</li>
+        </ul>
+      </div>
+      <div class="node n-blue">
+        <h3>Patient Metadata Guard</h3>
+        <ul>
+          <li>Age, Biological Sex, Anatomical Site</li>
+          <li>Stored in SQLite DB for clinician</li>
+          <li><span class="tag">meta_tensor = 0.0</span> in logits (0.0 demographic bias)</li>
+        </ul>
+      </div>
+      <div class="node">
+        <h3>Zero-Leakage Audit</h3>
+        <ul>
+          <li><strong>24,185</strong> images (18,689 train / 5,496 val)</li>
+          <li><strong>0</strong> <span class="tag">lesion_id</span> / <span class="tag">group_id</span> overlap</li>
+          <li><strong>0</strong> HAM7-val MD5 &amp; 4 (0.20%) <span class="tag">dHash</span> collisions</li>
+        </ul>
+      </div>
+    </div>
+
+    <!-- ZONE 2 -->
+    <div class="zone z-amber" id="z2">
+      <div class="zone-title">2. Preprocessing &amp; ROI</div>
+      <div class="node n-amber">
+        <h3>Stage 1-2: Lesion ROI</h3>
+        <ul>
+          <li><span class="tag">run_segmentation_inference</span></li>
+          <li>Generates lesion mask &amp; contour</li>
+          <li>ROI crop / masked full lesion</li>
+          <li><span class="tag">suppress_ocular_distractors</span> on custom uploads</li>
+        </ul>
+      </div>
+      <div class="node n-amber">
+        <h3>Color Constancy &amp; TTA</h3>
+        <ul>
+          <li><strong>Shades-of-Gray</strong> illumination normalization</li>
+          <li>Native <span class="tag">384&times;384</span> ImageNet normalization</li>
+          <li>8-View Dihedral <span class="tag">D4</span> TTA (4 rotations &times; 2 flips)</li>
+          <li>Upload blend: <span class="tag">0.55&times;P(orig) + 0.45&times;P(CC)</span></li>
+        </ul>
+      </div>
+    </div>
+
+    <!-- ZONE 3 -->
+    <div class="zone z-purple" id="z3">
+      <div class="zone-title">3. Dual-Track Visual Ensembles</div>
+      <div class="node n-purple">
+        <h3>Track A: 7-Class HAM10000 Specialist</h3>
+        <ul>
+          <li><strong>Backbones</strong>: ConvNeXt-S (0.25) + Swin-B (0.40) + ConvNeXt-B (0.35)</li>
+          <li><strong>Remodeling</strong>: Warm-started from Track B (7 head rows), MixUp (<span class="tag">p=0.40, &alpha;=0.25</span>), LS-CE (<span class="tag">0.06</span>)</li>
+          <li><strong>n = 1,997 unseen</strong>: <strong>88.93%</strong> Top-1 | <strong>0.9822</strong> AUC | <strong>99.20%</strong> Top-3 | <strong>0.0245</strong> AURC</li>
+          <li><strong>McNemar</strong>: <span class="tag">p=0.0050</span> &amp; <span class="tag">p=0.0165</span> vs. solo models</li>
+          <li><strong>RTX 3050</strong>: 225.09M params | 57.1 ms (1v) / 440.5 ms (8-TTA) | 1,457.6 MB VRAM</li>
+        </ul>
+      </div>
+      <div class="node n-purple">
+        <h3>Track B: 9-Class Multi-Domain Clinical</h3>
+        <ul>
+          <li><strong>Backbones</strong>: ConvNeXt-S (0.50) + Swin-B (0.50)</li>
+          <li><strong>Training</strong>: 7 datasets, Focal Loss + <span class="tag">2.2&times;</span> clinical SCC boost (adds <strong>SCC</strong> &amp; <strong>RASH</strong>)</li>
+          <li><strong>n = 5,496 unseen</strong>: <strong>79.26%</strong> Top-1 | <strong>0.9731</strong> AUC | <strong>97.03%</strong> Top-3 | <strong>0.0264</strong> ECE</li>
+          <li><strong>RTX 3050</strong>: 137.09M params | 38.4 ms (1v) / 309.1 ms (8-TTA) | 1,241.0 MB VRAM</li>
+        </ul>
+      </div>
+    </div>
+
+    <!-- ZONE 4 -->
+    <div class="zone z-rose" id="z4">
+      <div class="zone-title">4. Safety Gate &amp; XAI</div>
+      <div class="node n-rose">
+        <h3>Uncertainty &amp; Triage Gate</h3>
+        <ul>
+          <li>Pointwise: <span class="tag">P_top1 &lt; 0.48</span>, <span class="tag">Margin &lt; 0.15</span>, <span class="tag">H(p) &gt; 1.45</span></li>
+          <li>Epistemic: MC Dropout (<span class="tag">T=10</span>) <span class="tag">&sigma;&sup2;_ep &gt; 0.04</span></li>
+          <li>High-risk flag: Top-1 in <span class="tag">{MEL, BCC, SCC}</span></li>
+          <li><strong>80%-70% Cov.</strong>: Track A <strong>96.37%-98.00%</strong> (catches <strong>63.5%-80.8%</strong> Mal. FN); Track B <strong>87.47%-90.64%</strong> (catches <strong>51.3%-66.8%</strong>)</li>
+        </ul>
+      </div>
+      <div class="node n-rose">
+        <h3>Explainability &amp; Biomarkers</h3>
+        <ul>
+          <li><strong>Grad-CAM</strong> + optional <strong>Score-CAM</strong> contour overlay</li>
+          <li><span class="tag">evaluate_xai_attribution_mass</span> (inside-lesion focus)</li>
+          <li><span class="tag">compute_abcde_clinical_cues</span> (Asymmetry, Border, CIELAB Color)</li>
+        </ul>
+      </div>
+    </div>
+
+    <!-- ZONE 5 -->
+    <div class="zone z-green" id="z5">
+      <div class="zone-title">5. Two-Way CDSS Portal</div>
+      <div class="node n-green">
+        <h3>Doctor Workspace (<span class="tag">/doctor</span>)</h3>
+        <ul>
+          <li>Unified Skin Cancer Dept. queue</li>
+          <li>Priority flagged cases at top</li>
+          <li>Switch Track A (7c) &harr; Track B (9c)</li>
+          <li>Inspect XAI, ABCDE &amp; Metadata Card</li>
+          <li>Confirm diagnosis &amp; sign-off</li>
+        </ul>
+      </div>
+      <div class="node n-green">
+        <h3>Patient Portal (<span class="tag">/patient</span>)</h3>
+        <ul>
+          <li>Private <span class="tag">PBKDF2-HMAC-SHA256</span> accounts</li>
+          <li>Upload lesion + clinical history</li>
+          <li>View Top-3 differential &amp; risk band</li>
+          <li>Receive doctor's final signed report</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+  <div class="flow-strip">
+    <div class="flow-badge">
+      <span class="pulse-dot"></span>
+      <span>Metadata Bypass Path:</span>
+      <span style="color:#1e293b; font-weight:500;">Age, Sex &amp; Anatomical Site bypass neural logits (<span class="tag">meta_tensor = 0.0</span>) and route directly from SQLite to the <span class="tag">/doctor</span> Metadata Reference Card.</span>
+    </div>
+    <div style="font-size:11px; color:#475569;">FastAPI + SQLite + PyTorch (FP16) + React</div>
+  </div>
+
+  <div class="bottom-bar">
+    <div class="subcard">
+      <h4>7 Curated Datasets (24,185 Images)</h4>
+      HAM10000 (10,015) &bull; Fitzpatrick17k (5,216) &bull; ISIC Step-2 (2,622) &bull; PAD-UFES-20 (2,298) &bull; Derm7pt (1,974) &bull; ISIC Rare (1,295) &bull; ISIC 9-Class (765).
+    </div>
+    <div class="subcard">
+      <h4>Training &amp; Optimization Setup</h4>
+      ImageNet-22k init &bull; <span class="tag">drop_path=0.20</span> &bull; AdamW (<span class="tag">2.7e-5</span> bb / <span class="tag">1.5e-4</span> head) &bull; Cosine Annealing &bull; FP16 on 6 GB RTX 3050.
+    </div>
+    <div class="subcard">
+      <h4>Honest External Stress Test &amp; Limits</h4>
+      45-image real-world stress test: Track B <strong>23/41 (56.1%)</strong> Top-1 &amp; <strong>34/41 (82.9%)</strong> Top-3 (8/10 SCC in Top-3); Track A <strong>19/31 (61.3%)</strong> Top-1 &amp; <strong>28/31 (90.3%)</strong> Top-3. Out-of-taxonomy MCC (4 cases) relies on uncertainty deferral.
+    </div>
+  </div>
+</div>
+
+<div class="narrator" id="narrator">
+  <div><strong>Overview:</strong> Click any stage above or press <strong>Play Walkthrough</strong> to animate each step of the pipeline during your conference presentation.</div>
+  <div style="font-size:11.5px; color:#94a3b8; white-space:nowrap;" id="stepCounter">All Stages</div>
+</div>
+
+<script>
+const notes = {
+  0: "<strong>Overview:</strong> Full end-to-end architecture from 24,185 zero-leakage images through Dual-Track 384x384 ConvNeXt+Swin ensembles, uncertainty deferral, XAI, and the FastAPI + React Two-Way Portal.",
+  1: "<strong>Stage 1 (Data &amp; Intake):</strong> 7 datasets (24,185 images) with 0 lesion_id overlap and MD5/dHash pixel audit. Patient metadata (age, sex, site) are saved to SQLite while meta_tensor is zeroed (0.0 logit bias).",
+  2: "<strong>Stage 2 (Preprocessing &amp; ROI):</strong> run_segmentation_inference isolates the lesion mask &amp; contour; Shades-of-Gray normalizes lighting and blends 0.55*P(orig) + 0.45*P(CC) across 8-view Dihedral D4 TTA at 384x384.",
+  3: "<strong>Stage 3 (Dual-Track Ensembles):</strong> Track B (9c, 137.09M) adds SCC &amp; RASH using Focal Loss + 2.2x SCC boost (79.26% Top-1, 97.03% Top-3, 0.0264 ECE). Track A (7c, 225.09M) warm-starts from Track B and reaches 88.93% Top-1 / 0.9822 AUC.",
+  4: "<strong>Stage 4 (Safety Gate &amp; XAI):</strong> MC Dropout (T=10) + entropy/margin/confidence flags route borderline/malignant cases to /doctor (96.37%-98.00% retained accuracy, 63.5%-80.8% malignant FN caught), paired with Grad-CAM &amp; ABCDE cues.",
+  5: "<strong>Stage 5 (Two-Way Portal):</strong> Private PBKDF2-SHA256 /patient accounts submit cases and receive final reports; /doctor lets dermatologists switch Track A/B, inspect XAI + metadata card, and sign off."
+};
+
+let current = 0;
+let timer = null;
+
+function setStep(step) {
+  current = step;
+  document.querySelectorAll('.btn[data-step]').forEach(b => {
+    b.classList.toggle('active', Number(b.dataset.step) === step);
+  });
+  for (let i = 1; i <= 5; i++) {
+    const z = document.getElementById('z' + i);
+    const p = document.getElementById('pill' + i);
+    if (step === 0) {
+      z.classList.remove('dim', 'focus');
+      p.classList.remove('on');
+    } else if (i === step) {
+      z.classList.remove('dim');
+      z.classList.add('focus');
+      p.classList.add('on');
+    } else {
+      z.classList.remove('focus');
+      z.classList.add('dim');
+      p.classList.remove('on');
+    }
+  }
+  document.getElementById('narrator').firstElementChild.innerHTML = notes[step];
+  document.getElementById('stepCounter').textContent = step === 0 ? 'All Stages' : `Stage ${step} / 5`;
+}
+
+function togglePlay() {
+  const btn = document.getElementById('btnPlay');
+  if (timer) {
+    clearInterval(timer);
+    timer = null;
+    btn.textContent = 'Play Walkthrough';
+    setStep(0);
+    return;
+  }
+  btn.textContent = 'Stop Walkthrough';
+  let s = 1;
+  setStep(s);
+  timer = setInterval(() => {
+    s = s >= 5 ? 1 : s + 1;
+    setStep(s);
+  }, 4500);
+}
+</script>
+</body>
+</html>
