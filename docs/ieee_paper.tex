@@ -84,7 +84,8 @@ Split checks show $0$ overlap between train and validation on \texttt{group\_id}
 \label{tab:datasets}
 \centering
 \scriptsize
-\setlength{\tabcolsep}{3.5pt}
+\setlength{\tabcolsep}{3pt}
+\resizebox{\columnwidth}{!}{%
 \begin{tabular}{llrrr}
 \toprule
 \textbf{Source / Category} & \textbf{Modality} & \textbf{Train} & \textbf{Val} & \textbf{Total} \\
@@ -100,9 +101,11 @@ ISIC 9-Class Subset & Dermoscopy + Clinical & 721 & 44 & 765 \\
 \textbf{All 7 Datasets} & \textbf{0 Group/ID Overlap} & \textbf{18,689} & \textbf{5,496} & \textbf{24,185} \\
 \midrule
 \multicolumn{5}{l}{\textit{9-Class Split (Train / Val):} \texttt{nv}: 6,613/2,082 \ \texttt{mel}: 2,339/774 \ \texttt{bcc}: 2,246/593} \\
-\multicolumn{5}{l}{\texttt{rash}: 2,000/500 \ \texttt{ak}: 1,690/442 \ \texttt{bkl}: 1,574/466 \ \texttt{scc}: 1,142/293 \ \texttt{df}: 675/212 \ \texttt{vasc}: 410/134} \\
+\multicolumn{5}{l}{\texttt{rash}: 2,000/500 \ \texttt{ak}: 1,690/442 \ \texttt{bkl}: 1,574/466 \ \texttt{scc}: 1,142/293} \\
+\multicolumn{5}{l}{\texttt{df}: 675/212 \ \texttt{vasc}: 410/134} \\
 \bottomrule
-\end{tabular}
+\end{tabular}%
+}
 \end{table}
 
 \subsection{Dual-Track $384\times 384$ Backbones \& 8-View $D_4$ TTA}
